@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "Representante": {
+      "title": "Representante",
+      "description": "Representante comercial o de visita médica del directorio nacional.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único del representante" },
+        "status": { "type": "string", "description": "Estatus laboral (ACTIVO / INACTIVO)" },
+        "num": { "type": "string", "description": "Número correlativo" },
+        "cedula": { "type": "string", "description": "Documento de identidad" },
+        "nombre": { "type": "string", "description": "Nombre completo del representante" },
+        "ciudad": { "type": "string", "description": "Ciudad base" },
+        "estado": { "type": "string", "description": "Estado geográfico" },
+        "region": { "type": "string", "description": "Región comercial" },
+        "unidadNegocio": { "type": "string", "description": "Unidad o línea de negocio" },
+        "codigoSector": { "type": "string", "description": "Código de sector" },
+        "secuencia": { "type": "string", "description": "Secuencia asignada" },
+        "gerenteDistrito": { "type": "string", "description": "Gerente de Distrito o Coordinador supervisor" },
+        "fechaIngreso": { "type": "string", "description": "Fecha de ingreso (DD/MM/YYYY)" },
+        "telefono": { "type": "string", "description": "Número telefónico" },
+        "correo": { "type": "string", "description": "Correo electrónico corporativo" },
+        "tipoRepresentante": { "type": "string", "description": "Categoría (Comercial | Visita Médica)" },
+        "updatedAt": { "type": "string", "description": "Marca de tiempo ISO de última actualización" }
+      },
+      "required": ["id", "nombre", "status"]
+    },
+    "GerenteDistrito": {
+      "title": "GerenteDistrito",
+      "description": "Gerente de Distrito o Coordinador líder de equipo.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único del líder" },
+        "status": { "type": "string", "description": "Estatus laboral (ACTIVO / INACTIVO)" },
+        "cedula": { "type": "string", "description": "Documento de identidad" },
+        "nombre": { "type": "string", "description": "Nombre completo del líder" },
+        "cargo": { "type": "string", "description": "Cargo (GERENTE DE DISTRITO / COORDINADOR)" },
+        "region": { "type": "string", "description": "Región comercial" },
+        "codigoSector": { "type": "string", "description": "Código de sector" },
+        "supervisor": { "type": "string", "description": "Gerente Nacional / Supervisor" },
+        "fechaIngreso": { "type": "string", "description": "Fecha de ingreso (DD/MM/YYYY)" },
+        "telefono": { "type": "string", "description": "Número telefónico" },
+        "correo": { "type": "string", "description": "Correo electrónico corporativo" },
+        "ciudad": { "type": "string", "description": "Ciudad base" },
+        "estado": { "type": "string", "description": "Estado geográfico" },
+        "updatedAt": { "type": "string", "description": "Marca de tiempo ISO de última actualización" }
+      },
+      "required": ["id", "nombre", "cargo"]
+    },
+    "CredencialDrogueria": {
+      "title": "CredencialDrogueria",
+      "description": "Credencial de acceso a portales comerciales de droguerías.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único de la credencial" },
+        "drogueria": { "type": "string", "description": "Nombre de la droguería" },
+        "representante": { "type": "string", "description": "Nombre del representante titular" },
+        "cedula": { "type": "string", "description": "Cédula del titular" },
+        "correo": { "type": "string", "description": "Correo asociado" },
+        "cargo": { "type": "string", "description": "Cargo del titular" },
+        "region": { "type": "string", "description": "Región comercial" },
+        "usuario": { "type": "string", "description": "Nombre de usuario del portal" },
+        "password": { "type": "string", "description": "Clave de acceso al portal" },
+        "portalUrl": { "type": "string", "description": "URL del portal B2B de la droguería" },
+        "estatus": { "type": "string", "description": "Estatus de la credencial (Activo / Desactivar)" },
+        "updatedAt": { "type": "string", "description": "Marca de tiempo ISO de última actualización" }
+      },
+      "required": ["id", "drogueria", "representante", "estatus"]
+    },
+    "CustomDatabase": {
+      "title": "CustomDatabase",
+      "description": "Base de datos personalizada creada desde Google Sheets o CSV/Excel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único del menú personalizado" },
+        "name": { "type": "string", "description": "Nombre del menú" },
+        "description": { "type": "string", "description": "Descripción opcional" },
+        "sourceType": { "type": "string", "description": "Tipo de fuente (google_sheets | csv | local)" },
+        "sourceUrl": { "type": "string", "description": "URL de origen" },
+        "spreadsheetId": { "type": "string", "description": "ID de hoja de cálculo" },
+        "sheetTabName": { "type": "string", "description": "Nombre de la pestaña" },
+        "headers": { "type": "array", "items": { "type": "string" }, "description": "Encabezados de columnas" },
+        "rowsJson": { "type": "string", "description": "Filas serializadas en formato JSON" },
+        "totalRows": { "type": "integer", "description": "Total de filas registradas" },
+        "createdAt": { "type": "string", "description": "Fecha de creación ISO" },
+        "lastSyncedAt": { "type": "string", "description": "Última sincronización ISO" },
+        "updatedAt": { "type": "string", "description": "Última actualización ISO" }
+      },
+      "required": ["id", "name", "sourceType", "totalRows", "createdAt"]
+    },
+    "SyncMeta": {
+      "title": "SyncMeta",
+      "description": "Metadatos de inicialización y versión de la base de datos Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador del documento de metadatos" },
+        "seededVersion": { "type": "string", "description": "Versión de semilla inicial" },
+        "updatedAt": { "type": "string", "description": "Fecha de última actualización ISO" },
+        "totalReps": { "type": "integer", "description": "Cantidad de representantes sincronizados" },
+        "totalGds": { "type": "integer", "description": "Cantidad de líderes sincronizados" },
+        "totalCreds": { "type": "integer", "description": "Cantidad de credenciales sincronizadas" }
+      },
+      "required": ["id", "seededVersion", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de usuario y rol de acceso.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "UID de Firebase Auth" },
+        "email": { "type": "string", "description": "Correo electrónico" },
+        "displayName": { "type": "string", "description": "Nombre para mostrar" },
+        "role": { "type": "string", "description": "Rol del usuario (admin | viewer)" },
+        "updatedAt": { "type": "string", "description": "Última actualización ISO" }
+      },
+      "required": ["uid", "role"]
+    }
+  },
+  "firestore": {
+    "/representantes/{repId}": {
+      "schema": { "$ref": "#/entities/Representante" },
+      "description": "Colección principal de representantes comerciales y de visita médica."
+    },
+    "/gerentes/{gdId}": {
+      "schema": { "$ref": "#/entities/GerenteDistrito" },
+      "description": "Colección de Gerentes de Distrito y Coordinadores."
+    },
+    "/credenciales/{credId}": {
+      "schema": { "$ref": "#/entities/CredencialDrogueria" },
+      "description": "Colección de credenciales de acceso a portales de droguerías."
+    },
+    "/custom_databases/{dbId}": {
+      "schema": { "$ref": "#/entities/CustomDatabase" },
+      "description": "Colección de bases de datos y menús personalizados."
+    },
+    "/sync_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SyncMeta" },
+      "description": "Metadatos de versión y estado de sincronización en la nube."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfiles y roles de usuarios autenticados."
+    }
+  }
+}

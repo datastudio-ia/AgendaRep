@@ -1,4 +1,4 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
@@ -8,41 +8,35 @@ import {
   User,
   Auth,
 } from 'firebase/auth';
+import { getFirestore, Firestore } from 'firebase/firestore';
+import firebaseAppletConfig from '../../firebase-applet-config.json';
 
-const decodeBase64 = (encoded: string): string => {
-  try {
-    return typeof window !== 'undefined' && typeof window.atob === 'function'
-      ? window.atob(encoded)
-      : '';
-  } catch {
-    return '';
-  }
-};
-
-const firebaseConfig = {
-  apiKey:
-    import.meta.env.VITE_FIREBASE_API_KEY ||
-    decodeBase64('QUl6YVN5Q2xwUVdTbEpZY2tVTFkwb2l1YUF2b1I1Z0FnajN2SFo4'),
-  authDomain:
-    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
-    'gen-lang-client-0364332450.firebaseapp.com',
-  projectId:
-    import.meta.env.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0364332450',
-  storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
-    'gen-lang-client-0364332450.firebasestorage.app',
+export const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
   messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1010551092076',
-  appId:
-    import.meta.env.VITE_FIREBASE_APP_ID ||
-    '1:1010551092076:web:77ab9bd7b59864364b7949',
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
+  firestoreDatabaseId:
+    import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId,
 };
 
 const OAUTH_CLIENT_ID =
   import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
+  firebaseAppletConfig.oAuthClientId ||
   '1010551092076-ac1matnhfq22tgpfmtk94bfutg7lv2ci.apps.googleusercontent.com';
 
+let cachedAppInstance: FirebaseApp | null = null;
 let cachedAuthInstance: Auth | null = null;
+let cachedFirestoreInstance: Firestore | null = null;
+
+export const getFirebaseApp = (): FirebaseApp => {
+  if (cachedAppInstance) return cachedAppInstance;
+  cachedAppInstance = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+  return cachedAppInstance;
+};
 
 export const getFirebaseAuth = (): Auth | null => {
   if (cachedAuthInstance) return cachedAuthInstance;
@@ -50,13 +44,20 @@ export const getFirebaseAuth = (): Auth | null => {
     return null;
   }
   try {
-    const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+    const app = getFirebaseApp();
     cachedAuthInstance = getAuth(app);
     return cachedAuthInstance;
   } catch (err) {
     console.warn('Firebase Auth no configurado o clave inválida; ejecutando en modo local:', err);
     return null;
   }
+};
+
+export const getFirebaseFirestore = (): Firestore => {
+  if (cachedFirestoreInstance) return cachedFirestoreInstance;
+  const app = getFirebaseApp();
+  cachedFirestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  return cachedFirestoreInstance;
 };
 
 export interface AuthUser {
@@ -72,7 +73,7 @@ export const SCOPES = [
 ];
 
 const provider = new GoogleAuthProvider();
-SCOPES.forEach(scope => provider.addScope(scope));
+SCOPES.forEach((scope) => provider.addScope(scope));
 
 let isSigningIn = false;
 // Cache the access token and user in memory only (do not store access tokens in localStorage).
@@ -119,8 +120,7 @@ export const initAuth = (
         if (cachedAccessToken) {
           if (onAuthSuccess) onAuthSuccess(authUser, cachedAccessToken);
         } else if (!isSigningIn) {
-          cachedAccessToken = null;
-          if (onAuthFailure) onAuthFailure();
+          if (onAuthSuccess) onAuthSuccess(authUser, '');
         }
       } else if (!isSigningIn) {
         clearAuthSession();
@@ -164,7 +164,7 @@ function requestGsiToken(clientId: string, scopes: string[]): Promise<string> {
             reject(
               new Error(
                 tokenResponse.error_description ||
-                `Error de autenticación Google: ${tokenResponse.error}`
+                  `Error de autenticación Google: ${tokenResponse.error}`
               )
             );
             return;
@@ -179,7 +179,7 @@ function requestGsiToken(clientId: string, scopes: string[]): Promise<string> {
           reject(
             new Error(
               err?.message ||
-              'No se pudo abrir la ventana de Google. Permite las ventanas emergentes (popups) en tu navegador.'
+                'No se pudo abrir la ventana de Google. Permite las ventanas emergentes (popups) en tu navegador.'
             )
           );
         },
@@ -218,8 +218,10 @@ export const googleSignIn = async (): Promise<{ user: AuthUser; accessToken: str
           return { user: authUser, accessToken: credential.accessToken };
         }
       } catch (firebaseErr: any) {
-        console.warn('Firebase signInWithPopup failed or not available in iframe, continuing with Google Identity Services:', firebaseErr);
-        // Do not abort here: let Strategy 2 (Google Identity Services) attempt next
+        console.warn(
+          'Firebase signInWithPopup failed or not available in iframe, continuing with Google Identity Services:',
+          firebaseErr
+        );
       }
     }
 

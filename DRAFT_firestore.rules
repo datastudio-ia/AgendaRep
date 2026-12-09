@@ -1,0 +1,217 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: /representantes/{repId}
+    //   Required: id, nombre, status
+    //   Optional: num, cedula, ciudad, estado, region, unidadNegocio, codigoSector,
+    //             secuencia, gerenteDistrito, fechaIngreso, telefono, correo,
+    //             tipoRepresentante, updatedAt
+    //
+    // Collection: /gerentes/{gdId}
+    //   Required: id, nombre, cargo
+    //   Optional: status, cedula, region, codigoSector, supervisor, fechaIngreso,
+    //             telefono, correo, ciudad, estado, updatedAt
+    //
+    // Collection: /credenciales/{credId}
+    //   Required: id, drogueria, representante, estatus
+    //   Optional: cedula, correo, cargo, region, usuario, password, portalUrl, updatedAt
+    //
+    // Collection: /custom_databases/{dbId}
+    //   Required: id, name, sourceType, totalRows, createdAt
+    //   Optional: description, sourceUrl, spreadsheetId, sheetTabName, headers,
+    //             rowsJson, lastSyncedAt, updatedAt
+    //
+    // Collection: /sync_meta/{metaId}
+    //   Required: id, seededVersion, updatedAt
+    //   Optional: totalReps, totalGds, totalCreds
+    //
+    // Collection: /users/{userId}
+    //   Required: uid, role
+    //   Optional: email, displayName, updatedAt
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email == "datstudioia@gmail.com" && request.auth.token.email_verified == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidRepresentante(repId) {
+      return hasRequiredFields(['id', 'nombre', 'status']) &&
+        hasOnlyAllowedFields([
+          'id', 'status', 'num', 'cedula', 'nombre', 'ciudad', 'estado',
+          'region', 'unidadNegocio', 'codigoSector', 'secuencia',
+          'gerenteDistrito', 'fechaIngreso', 'telefono', 'correo',
+          'tipoRepresentante', 'updatedAt'
+        ]) &&
+        request.resource.data.id is string &&
+        request.resource.data.id == repId &&
+        request.resource.data.id.size() > 0 &&
+        request.resource.data.id.size() <= 120 &&
+        request.resource.data.nombre is string &&
+        request.resource.data.nombre.size() > 0 &&
+        request.resource.data.nombre.size() <= 200 &&
+        request.resource.data.status is string &&
+        request.resource.data.status.size() > 0 &&
+        request.resource.data.status.size() <= 40;
+    }
+
+    function isValidGerente(gdId) {
+      return hasRequiredFields(['id', 'nombre', 'cargo']) &&
+        hasOnlyAllowedFields([
+          'id', 'status', 'cedula', 'nombre', 'cargo', 'region',
+          'codigoSector', 'supervisor', 'fechaIngreso', 'telefono',
+          'correo', 'ciudad', 'estado', 'updatedAt'
+        ]) &&
+        request.resource.data.id is string &&
+        request.resource.data.id == gdId &&
+        request.resource.data.id.size() > 0 &&
+        request.resource.data.id.size() <= 120 &&
+        request.resource.data.nombre is string &&
+        request.resource.data.nombre.size() > 0 &&
+        request.resource.data.nombre.size() <= 200 &&
+        request.resource.data.cargo is string &&
+        request.resource.data.cargo.size() > 0 &&
+        request.resource.data.cargo.size() <= 150;
+    }
+
+    function isValidCredencial(credId) {
+      return hasRequiredFields(['id', 'drogueria', 'representante', 'estatus']) &&
+        hasOnlyAllowedFields([
+          'id', 'drogueria', 'representante', 'cedula', 'correo',
+          'cargo', 'region', 'usuario', 'password', 'portalUrl',
+          'estatus', 'updatedAt'
+        ]) &&
+        request.resource.data.id is string &&
+        request.resource.data.id == credId &&
+        request.resource.data.id.size() > 0 &&
+        request.resource.data.id.size() <= 120 &&
+        request.resource.data.drogueria is string &&
+        request.resource.data.drogueria.size() > 0 &&
+        request.resource.data.drogueria.size() <= 150 &&
+        request.resource.data.representante is string &&
+        request.resource.data.representante.size() > 0 &&
+        request.resource.data.representante.size() <= 200 &&
+        request.resource.data.estatus is string &&
+        request.resource.data.estatus.size() > 0 &&
+        request.resource.data.estatus.size() <= 40;
+    }
+
+    function isValidCustomDatabase(dbId) {
+      return hasRequiredFields(['id', 'name', 'sourceType', 'totalRows', 'createdAt']) &&
+        hasOnlyAllowedFields([
+          'id', 'name', 'description', 'sourceType', 'sourceUrl',
+          'spreadsheetId', 'sheetTabName', 'headers', 'rowsJson',
+          'totalRows', 'createdAt', 'lastSyncedAt', 'updatedAt'
+        ]) &&
+        request.resource.data.id is string &&
+        request.resource.data.id == dbId &&
+        request.resource.data.id.size() > 0 &&
+        request.resource.data.id.size() <= 120 &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.name.size() <= 150 &&
+        request.resource.data.sourceType in ['google_sheets', 'csv', 'local'] &&
+        request.resource.data.totalRows is int &&
+        request.resource.data.totalRows >= 0 &&
+        request.resource.data.totalRows <= 50000 &&
+        request.resource.data.createdAt is string &&
+        request.resource.data.createdAt.size() <= 60 &&
+        (!('headers' in request.resource.data) || (request.resource.data.headers is list && request.resource.data.headers.size() <= 100)) &&
+        (!('rowsJson' in request.resource.data) || (request.resource.data.rowsJson is string && request.resource.data.rowsJson.size() <= 900000));
+    }
+
+    function isValidSyncMeta(metaId) {
+      return hasRequiredFields(['id', 'seededVersion', 'updatedAt']) &&
+        hasOnlyAllowedFields(['id', 'seededVersion', 'updatedAt', 'totalReps', 'totalGds', 'totalCreds']) &&
+        request.resource.data.id is string &&
+        request.resource.data.id == metaId &&
+        request.resource.data.id.size() > 0 &&
+        request.resource.data.id.size() <= 120 &&
+        request.resource.data.seededVersion is string &&
+        request.resource.data.seededVersion.size() <= 200 &&
+        request.resource.data.updatedAt is string &&
+        request.resource.data.updatedAt.size() <= 60;
+    }
+
+    match /test/{docId} {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /representantes/{repId} {
+      allow get, list: if true;
+      allow create: if isValidRepresentante(repId);
+      allow update: if isValidRepresentante(repId) && request.resource.data.id == resource.data.id;
+      allow delete: if true;
+    }
+
+    match /gerentes/{gdId} {
+      allow get, list: if true;
+      allow create: if isValidGerente(gdId);
+      allow update: if isValidGerente(gdId) && request.resource.data.id == resource.data.id;
+      allow delete: if true;
+    }
+
+    match /credenciales/{credId} {
+      allow get, list: if true;
+      allow create: if isValidCredencial(credId);
+      allow update: if isValidCredencial(credId) && request.resource.data.id == resource.data.id;
+      allow delete: if true;
+    }
+
+    match /custom_databases/{dbId} {
+      allow get, list: if true;
+      allow create: if isValidCustomDatabase(dbId);
+      allow update: if isValidCustomDatabase(dbId) && request.resource.data.id == resource.data.id;
+      allow delete: if true;
+    }
+
+    match /sync_meta/{metaId} {
+      allow get, list: if true;
+      allow create, update: if isValidSyncMeta(metaId);
+      allow delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAuthenticated() &&
+        hasRequiredFields(['uid', 'role']) &&
+        hasOnlyAllowedFields(['uid', 'email', 'displayName', 'role', 'updatedAt']) &&
+        request.resource.data.uid == userId &&
+        ((isOwner(userId) && request.resource.data.role == 'viewer') || isAdmin());
+      allow update: if isAuthenticated() &&
+        hasRequiredFields(['uid', 'role']) &&
+        hasOnlyAllowedFields(['uid', 'email', 'displayName', 'role', 'updatedAt']) &&
+        request.resource.data.uid == resource.data.uid &&
+        ((isOwner(userId) && request.resource.data.role == resource.data.role) || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

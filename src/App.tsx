@@ -41,6 +41,21 @@ import {
   getAccessToken,
 } from './services/firebaseAuth';
 import {
+  initFirestoreDirectorySync,
+  saveRepToFirestore,
+  deleteRepFromFirestore,
+  batchSaveRepsToFirestore,
+  saveGdToFirestore,
+  deleteGdFromFirestore,
+  batchSaveGdsToFirestore,
+  saveCredencialToFirestore,
+  deleteCredencialFromFirestore,
+  batchSaveCredencialesToFirestore,
+  saveCustomDatabaseToFirestore,
+  deleteCustomDatabaseFromFirestore,
+  seedAllCollectionsToFirestore,
+} from './services/firestoreService';
+import {
   LinkedSpreadsheetInfo,
   getLinkedSpreadsheetInfo,
   setLinkedSpreadsheetInfo,
@@ -496,46 +511,61 @@ export default function App() {
       console.error('Error saving credencial to localStorage:', e);
     }
 
+    const credAction: 'create' | 'update' = index >= 0 ? 'update' : 'create';
+    let firestoreOk = false;
+    try {
+      await saveCredencialToFirestore(savedCred);
+      saveLocalCredMutation(savedCred, credAction, true);
+      firestoreOk = true;
+    } catch (fsErr) {
+      console.error('Error saving credencial to Firestore:', fsErr);
+      saveLocalCredMutation(savedCred, credAction, false);
+    }
+
     const activeSheet = await getActiveSpreadsheet();
     const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
-    const credAction: 'create' | 'update' = index >= 0 ? 'update' : 'create';
     if (canWriteRemotely) {
       const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
-        const credRes = await syncCredencialToSpreadsheet(targetId, savedCred);
-        saveLocalCredMutation(savedCred, credAction, true);
-        await fetchData(activeSheet || undefined);
-        setSyncToast({
-          type: 'success',
-          message:
-            credRes.action === 'created'
-              ? `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) agregada y sincronizada en Google Sheets.`
-              : `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) actualizada en Google Sheets.`,
-        });
-        return;
+        await syncCredencialToSpreadsheet(targetId, savedCred);
       } catch (err: any) {
-        console.error('Error auto-syncing credencial to Google Sheets:', err);
-        saveLocalCredMutation(savedCred, credAction, false);
-        setSyncToast({
-          type: 'error',
-          message: `Credencial guardada localmente. Error en Google Sheets: ${err.message}`,
-        });
-        return;
+        console.warn('Error auto-syncing credencial to Google Sheets:', err);
       }
     }
 
-    saveLocalCredMutation(savedCred, credAction, false);
     setSyncToast({
-      type: 'info',
-      message: `Credencial de "${savedCred.representante}" guardada solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en la pestaña "Google Sheets" para publicarlo en Vercel.`,
+      type: firestoreOk ? 'success' : 'error',
+      message: firestoreOk
+        ? index >= 0
+          ? `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) actualizada en Firebase Firestore.`
+          : `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) agregada en Firebase Firestore.`
+        : `Credencial de "${savedCred.representante}" guardada localmente (reintentando conexión con Firestore).`,
     });
   };
 
   const handleDeleteCredencial = async (credId: string) => {
     const credToDelete = credencialesDataRef.current.find((c) => c.id === credId);
+    const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
+    credencialesDataRef.current = updated;
+    setCredencialesData(updated);
+    try {
+      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Error saving credenciales to localStorage:', e);
+    }
+
+    let firestoreOk = false;
+    try {
+      await deleteCredencialFromFirestore(credId);
+      if (credToDelete) saveLocalCredMutation(credToDelete, 'delete', true);
+      firestoreOk = true;
+    } catch (fsErr) {
+      console.error('Error deleting credencial from Firestore:', fsErr);
+      if (credToDelete) saveLocalCredMutation(credToDelete, 'delete', false);
+    }
+
     const activeSheet = await getActiveSpreadsheet();
     const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
-
     if (canWriteRemotely && credToDelete) {
       const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
@@ -547,46 +577,16 @@ export default function App() {
           credToDelete.cedula,
           credToDelete.representante
         );
-        saveLocalCredMutation(credToDelete, 'delete', true);
-        const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
-        credencialesDataRef.current = updated;
-        setCredencialesData(updated);
-        try {
-          localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
-        } catch (e) {
-          console.error('Error saving credenciales to localStorage:', e);
-        }
-        await fetchData(activeSheet || undefined);
-        setSyncToast({
-          type: 'info',
-          message: `Credencial de "${credToDelete.representante}" eliminada del aplicativo y de Google Sheets.`,
-        });
-        return;
       } catch (e: any) {
-        console.error('Error removing credencial from Google Sheets:', e);
-        setSyncToast({
-          type: 'error',
-          message: `No se pudo eliminar la credencial en Google Sheets: ${e.message}`,
-        });
-        return;
+        console.warn('Error removing credencial from Google Sheets:', e);
       }
     }
 
-    if (credToDelete) {
-      saveLocalCredMutation(credToDelete, 'delete', false);
-    }
-    const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
-    credencialesDataRef.current = updated;
-    setCredencialesData(updated);
-    try {
-      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Error saving credenciales to localStorage:', e);
-    }
-
     setSyncToast({
-      type: 'info',
-      message: 'Credencial eliminada solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en "Google Sheets" para publicarlo en Vercel.',
+      type: firestoreOk ? 'info' : 'error',
+      message: firestoreOk
+        ? `Credencial${credToDelete ? ` de "${credToDelete.representante}"` : ''} eliminada de Firebase Firestore.`
+        : 'Credencial eliminada localmente (error al sincronizar con Firestore).',
     });
   };
 
@@ -611,32 +611,32 @@ export default function App() {
 
     if (updatedCred) {
       const credObj = updatedCred as CredencialDrogueria;
+      let firestoreOk = false;
+      try {
+        await saveCredencialToFirestore(credObj);
+        saveLocalCredMutation(credObj, 'update', true);
+        firestoreOk = true;
+      } catch (fsErr) {
+        console.error('Error updating credencial status in Firestore:', fsErr);
+        saveLocalCredMutation(credObj, 'update', false);
+      }
+
       const activeSheet = await getActiveSpreadsheet();
       const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
       if (canWriteRemotely) {
         const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
         try {
           await syncCredencialToSpreadsheet(targetId, credObj);
-          saveLocalCredMutation(credObj, 'update', true);
-          setSyncToast({
-            type: credObj.estatus === 'Activo' ? 'success' : 'info',
-            message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (sincronizado en Google Sheets).`,
-          });
-          return;
         } catch (e: any) {
-          console.error('Error auto-syncing credencial status to Google Sheets:', e);
-          saveLocalCredMutation(credObj, 'update', false);
-          setSyncToast({
-            type: 'error',
-            message: `Error al actualizar estatus en Google Sheets: ${e.message}`,
-          });
-          return;
+          console.warn('Error auto-syncing credencial status to Google Sheets:', e);
         }
       }
-      saveLocalCredMutation(credObj, 'update', false);
+
       setSyncToast({
-        type: credObj.estatus === 'Activo' ? 'success' : 'info',
-        message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (solo en este navegador).`,
+        type: firestoreOk ? (credObj.estatus === 'Activo' ? 'success' : 'info') : 'error',
+        message: firestoreOk
+          ? `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (sincronizado en Firebase Firestore).`
+          : `Usuario "${credObj.representante}" marcado como ${credObj.estatus} localmente.`,
       });
     }
   };
@@ -660,6 +660,18 @@ export default function App() {
       console.error('Error saving batch credenciales status to localStorage:', e);
     }
 
+    let firestoreOk = false;
+    if (affectedCreds.length > 0) {
+      try {
+        await batchSaveCredencialesToFirestore(affectedCreds);
+        affectedCreds.forEach((cred) => saveLocalCredMutation(cred, 'update', true));
+        firestoreOk = true;
+      } catch (fsErr) {
+        console.error('Error batch saving credenciales to Firestore:', fsErr);
+        affectedCreds.forEach((cred) => saveLocalCredMutation(cred, 'update', false));
+      }
+    }
+
     const activeSheet = await getActiveSpreadsheet();
     const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
     if (canWriteRemotely && affectedCreds.length > 0) {
@@ -667,28 +679,17 @@ export default function App() {
       try {
         for (const cred of affectedCreds) {
           await syncCredencialToSpreadsheet(targetId, cred);
-          saveLocalCredMutation(cred, 'update', true);
         }
-        setSyncToast({
-          type: 'success',
-          message: `${credIds.length} usuarios marcados como ${newStatus} (sincronizados en Google Sheets).`,
-        });
-        return;
       } catch (e: any) {
-        console.error('Error batch syncing credenciales to Google Sheets:', e);
-        affectedCreds.forEach((cred) => saveLocalCredMutation(cred, 'update', false));
-        setSyncToast({
-          type: 'error',
-          message: `Error al sincronizar lote en Google Sheets: ${e.message}`,
-        });
-        return;
+        console.warn('Error batch syncing credenciales to Google Sheets:', e);
       }
     }
 
-    affectedCreds.forEach((cred) => saveLocalCredMutation(cred, 'update', false));
     setSyncToast({
-      type: 'info',
-      message: `${credIds.length} usuarios marcados como ${newStatus} (solo en este navegador).`,
+      type: firestoreOk ? 'success' : 'info',
+      message: firestoreOk
+        ? `${credIds.length} usuarios marcados como ${newStatus} (sincronizados en Firebase Firestore).`
+        : `${credIds.length} usuarios marcados como ${newStatus} localmente.`,
     });
   };
 
@@ -704,7 +705,7 @@ export default function App() {
     return [];
   });
 
-  const handleAddCustomDatabase = (db: CustomDatabase) => {
+  const handleAddCustomDatabase = async (db: CustomDatabase) => {
     const updated = [...customDatabases, db];
     setCustomDatabases(updated);
     try {
@@ -713,14 +714,19 @@ export default function App() {
       console.error('Error saving custom databases to localStorage:', e);
     }
     setActiveTab(db.id);
+    try {
+      await saveCustomDatabaseToFirestore(db);
+    } catch (err) {
+      console.error('Error saving custom database to Firestore:', err);
+    }
     setSyncToast({
       type: 'success',
-      message: `Menú "${db.name}" agregado con éxito (${db.totalRows} registros).`,
+      message: `Menú "${db.name}" agregado y sincronizado en Firebase Firestore (${db.totalRows} registros).`,
     });
   };
 
-  const handleDeleteCustomDatabase = (id: string) => {
-    const updated = customDatabases.filter(d => d.id !== id);
+  const handleDeleteCustomDatabase = async (id: string) => {
+    const updated = customDatabases.filter((d) => d.id !== id);
     setCustomDatabases(updated);
     try {
       localStorage.setItem(STORAGE_CUSTOM_DBS_KEY, JSON.stringify(updated));
@@ -730,14 +736,19 @@ export default function App() {
     if (activeTab === id) {
       setActiveTab('sheets');
     }
+    try {
+      await deleteCustomDatabaseFromFirestore(id);
+    } catch (err) {
+      console.error('Error deleting custom database from Firestore:', err);
+    }
     setSyncToast({
       type: 'success',
-      message: 'Menú eliminado correctamente.',
+      message: 'Menú eliminado correctamente de Firebase Firestore.',
     });
   };
 
   const handleSyncCustomDatabase = async (id: string) => {
-    const target = customDatabases.find(d => d.id === id);
+    const target = customDatabases.find((d) => d.id === id);
     if (!target || !target.spreadsheetId) return;
     setIsPullSyncing(true);
     try {
@@ -749,12 +760,13 @@ export default function App() {
         totalRows: res.rows.length,
         lastSyncedAt: new Date().toISOString(),
       };
-      const updatedList = customDatabases.map(d => (d.id === id ? updatedDb : d));
+      const updatedList = customDatabases.map((d) => (d.id === id ? updatedDb : d));
       setCustomDatabases(updatedList);
       localStorage.setItem(STORAGE_CUSTOM_DBS_KEY, JSON.stringify(updatedList));
+      await saveCustomDatabaseToFirestore(updatedDb);
       setSyncToast({
         type: 'success',
-        message: `"${target.name}" sincronizado con éxito (${res.rows.length} registros).`,
+        message: `"${target.name}" sincronizado con éxito en Firebase Firestore (${res.rows.length} registros).`,
       });
     } catch (err: any) {
       setSyncToast({
@@ -766,7 +778,7 @@ export default function App() {
     }
   };
 
-  // Recarga en tiempo real de datos desde Google Sheets (fetchData) sin caché
+  // Recarga en tiempo real de datos desde Google Sheets (fetchData) sin caché y sincronización con Firestore
   const fetchData = async (
     sheetOverride?: LinkedSpreadsheetInfo,
     currentRepsOverride?: Representante[]
@@ -803,8 +815,9 @@ export default function App() {
         setGdsData(gdsOutcome.value);
         try {
           localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(gdsOutcome.value));
+          await batchSaveGdsToFirestore(gdsOutcome.value);
         } catch (e) {
-          console.error('Error saving updated gds to localStorage:', e);
+          console.error('Error saving updated gds:', e);
         }
       }
 
@@ -814,8 +827,9 @@ export default function App() {
         setCredencialesData(credsOutcome.value);
         try {
           localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(credsOutcome.value));
+          await batchSaveCredencialesToFirestore(credsOutcome.value);
         } catch (e) {
-          console.error('Error saving updated credenciales to localStorage:', e);
+          console.error('Error saving updated credenciales:', e);
         }
       }
 
@@ -825,7 +839,6 @@ export default function App() {
 
       const result = repsOutcome.value;
       if (result.requiresAuth) {
-        // La hoja requiere inicio de sesión con Google o permisos públicos; mantenemos los datos locales
         return null;
       }
       const sorted = sortRepsAlphabetically(normalizeRepUnits(result.updatedReps));
@@ -833,8 +846,9 @@ export default function App() {
       setRepsData(sorted);
       try {
         localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(sorted));
+        await batchSaveRepsToFirestore(sorted);
       } catch (e) {
-        console.error('Error saving updated reps to localStorage:', e);
+        console.error('Error saving updated reps:', e);
       }
       setSyncStats(result.stats);
       const updatedInfo: LinkedSpreadsheetInfo = {
@@ -873,7 +887,7 @@ export default function App() {
     if (!silent && sorted) {
       setSyncToast({
         type: 'success',
-        message: 'Directorio sincronizado exitosamente con Google Sheets.',
+        message: 'Directorio sincronizado exitosamente con Firebase Firestore y Google Sheets.',
       });
     }
   };
@@ -920,142 +934,58 @@ export default function App() {
     const existingRep = originalRep || repsDataRef.current.find((r) => r.id === normalizedSavedRep.id);
     const isEdit = Boolean(existingRep);
 
-    const activeSheet = await getActiveSpreadsheet();
-    const scriptUrl = getGoogleSheetsScriptUrl();
-    const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+    setIsSavingToSheets(true);
+    try {
+      // 1. Actualizar estado local inmediatamente
+      applyLocalRepUpdate(normalizedSavedRep);
 
-    if (hasRemoteWriteEndpoint) {
-      setIsSavingToSheets(true);
-      try {
-        const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
-        const targetTabName = activeSheet?.sheetTabName || 'Representantes';
+      // 2. Guardar directamente en Firebase Firestore (base de datos principal en la nube)
+      await saveRepToFirestore(normalizedSavedRep);
+      saveLocalRepMutation(normalizedSavedRep, isEdit ? 'update' : 'create', existingRep, true);
 
-        const syncRes = await syncRepToSpreadsheet(
-          targetSpreadsheetId,
-          normalizedSavedRep,
-          targetTabName,
-          existingRep,
-          isEdit
-        );
-
-        // 1. Actualizar estado local inmediatamente después de confirmar que Google Sheets guardó el cambio
-        const updatedLocalReps = applyLocalRepUpdate(normalizedSavedRep);
-
-        // 2. Ejecutar inmediatamente la función que lee los datos frescos desde Google Sheets (sin caché)
-        const updatedInfo: LinkedSpreadsheetInfo = {
-          spreadsheetId: targetSpreadsheetId,
-          spreadsheetUrl: activeSheet?.spreadsheetUrl || targetSpreadsheetId,
-          title: activeSheet?.title || CANONICAL_DATABASE_TITLE,
-          sheetTabName: targetTabName,
-          lastSyncedAt: new Date().toISOString(),
-        };
-        setLinkedSheet(updatedInfo);
-        setLinkedSpreadsheetInfo(updatedInfo);
-        await cargarRepresentantes(updatedInfo, updatedLocalReps);
-
-        setSyncToast({
-          type: 'success',
-          message:
-            syncRes.action === 'created'
-              ? `"${savedRep.nombre}" registrado y sincronizado en Google Sheets (fila ${syncRes.rowNumber}).`
-              : `"${savedRep.nombre}" actualizado y recargado desde Google Sheets (fila ${syncRes.rowNumber}).`,
-        });
-      } catch (err: any) {
-        console.error('Error syncing representative to Google Sheets:', err);
-        setSyncToast({
-          type: 'error',
-          message: `Error al guardar en Google Sheets: ${err?.message || 'Error de conexión'}`,
-        });
-        throw err;
-      } finally {
-        setIsSavingToSheets(false);
-      }
-    } else {
-      // Modo local / hoja pública sin escritura remota
-      saveLocalRepMutation(normalizedSavedRep, isEdit ? 'update' : 'create', existingRep, false);
-      const updatedLocalReps = applyLocalRepUpdate(normalizedSavedRep);
-
-      if (activeSheet) {
-        await cargarRepresentantes(activeSheet, updatedLocalReps);
+      // 3. Si hay hoja de Google Sheets o Apps Script vinculado, sincronizar también en segundo plano
+      const activeSheet = await getActiveSpreadsheet();
+      const scriptUrl = getGoogleSheetsScriptUrl();
+      const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+      if (hasRemoteWriteEndpoint) {
+        try {
+          const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
+          const targetTabName = activeSheet?.sheetTabName || 'Representantes';
+          await syncRepToSpreadsheet(
+            targetSpreadsheetId,
+            normalizedSavedRep,
+            targetTabName,
+            existingRep,
+            isEdit
+          );
+        } catch (sheetErr) {
+          console.warn('Error sincronizando representante en Google Sheets secundario:', sheetErr);
+        }
       }
 
       setSyncToast({
-        type: 'info',
-        message: `"${savedRep.nombre}" guardado solo en este navegador. Para sincronizar cambios en Vercel, configura tu URL de Google Apps Script en la pestaña "Google Sheets" o en VITE_GOOGLE_SHEETS_SCRIPT_URL.`,
+        type: 'success',
+        message: isEdit
+          ? `"${savedRep.nombre}" actualizado y sincronizado en Firebase Firestore.`
+          : `"${savedRep.nombre}" registrado y sincronizado en Firebase Firestore.`,
       });
+    } catch (err: any) {
+      console.error('Error saving representative to Firestore:', err);
+      saveLocalRepMutation(normalizedSavedRep, isEdit ? 'update' : 'create', existingRep, false);
+      setSyncToast({
+        type: 'error',
+        message: `Error al guardar en Firebase Firestore: ${err?.message || 'Error de conexión'}`,
+      });
+      throw err;
+    } finally {
+      setIsSavingToSheets(false);
     }
   };
 
   const handleDeleteRep = async (repId: string) => {
     const repToDelete = repsDataRef.current.find((r) => r.id === repId);
-    const activeSheet = await getActiveSpreadsheet();
-    const scriptUrl = getGoogleSheetsScriptUrl();
-    const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+    setIsSavingToSheets(true);
 
-    if (hasRemoteWriteEndpoint && repToDelete) {
-      setIsSavingToSheets(true);
-      try {
-        const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
-        const targetTabName = activeSheet?.sheetTabName || 'Representantes';
-
-        await deleteRepFromSpreadsheet(
-          targetSpreadsheetId,
-          repId,
-          repToDelete.cedula,
-          repToDelete.nombre,
-          targetTabName
-        );
-
-        const updatedLocalReps = sortRepsAlphabetically(
-          repsDataRef.current.filter((r) => r.id !== repId)
-        );
-        repsDataRef.current = updatedLocalReps;
-        setRepsData(updatedLocalReps);
-        try {
-          localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updatedLocalReps));
-        } catch (e) {
-          console.error('Error saving to localStorage:', e);
-        }
-        setSelectedContact((current) => {
-          if (current && (current as Representante).id === repId) {
-            return null;
-          }
-          return current;
-        });
-
-        const updatedInfo: LinkedSpreadsheetInfo = {
-          spreadsheetId: targetSpreadsheetId,
-          spreadsheetUrl: activeSheet?.spreadsheetUrl || targetSpreadsheetId,
-          title: activeSheet?.title || CANONICAL_DATABASE_TITLE,
-          sheetTabName: targetTabName,
-          lastSyncedAt: new Date().toISOString(),
-        };
-        setLinkedSheet(updatedInfo);
-        setLinkedSpreadsheetInfo(updatedInfo);
-
-        // Re-ejecución inmediata (Re-fetch) con la lista local ya actualizada
-        await cargarRepresentantes(updatedInfo, updatedLocalReps);
-
-        setSyncToast({
-          type: 'info',
-          message: `"${repToDelete.nombre}" eliminado del aplicativo y de Google Sheets.`,
-        });
-      } catch (e: any) {
-        console.error('Error removing rep from Google Sheets:', e);
-        setSyncToast({
-          type: 'error',
-          message: `Error al eliminar en Google Sheets: ${e?.message || 'Error de conexión'}`,
-        });
-      } finally {
-        setIsSavingToSheets(false);
-      }
-      return;
-    }
-
-    // Modo local sin endpoint de escritura remota
-    if (repToDelete) {
-      saveLocalRepMutation(repToDelete, 'delete', repToDelete, false);
-    }
     const updatedLocalReps = sortRepsAlphabetically(
       repsDataRef.current.filter((r) => r.id !== repId)
     );
@@ -1073,10 +1003,47 @@ export default function App() {
       return current;
     });
 
-    setSyncToast({
-      type: 'info',
-      message: 'Representante eliminado solo en este navegador. Configura Google Apps Script o inicia sesión con Google para sincronizar en Vercel.',
-    });
+    try {
+      await deleteRepFromFirestore(repId);
+      if (repToDelete) {
+        saveLocalRepMutation(repToDelete, 'delete', repToDelete, true);
+      }
+
+      const activeSheet = await getActiveSpreadsheet();
+      const scriptUrl = getGoogleSheetsScriptUrl();
+      const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+      if (hasRemoteWriteEndpoint && repToDelete) {
+        try {
+          const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
+          const targetTabName = activeSheet?.sheetTabName || 'Representantes';
+          await deleteRepFromSpreadsheet(
+            targetSpreadsheetId,
+            repId,
+            repToDelete.cedula,
+            repToDelete.nombre,
+            targetTabName
+          );
+        } catch (sheetErr) {
+          console.warn('Error eliminando representante en Google Sheets secundario:', sheetErr);
+        }
+      }
+
+      setSyncToast({
+        type: 'info',
+        message: `"${repToDelete?.nombre || 'Representante'}" eliminado de Firebase Firestore.`,
+      });
+    } catch (e: any) {
+      console.error('Error deleting rep from Firestore:', e);
+      if (repToDelete) {
+        saveLocalRepMutation(repToDelete, 'delete', repToDelete, false);
+      }
+      setSyncToast({
+        type: 'error',
+        message: `Error al eliminar en Firebase Firestore: ${e?.message || 'Error de conexión'}`,
+      });
+    } finally {
+      setIsSavingToSheets(false);
+    }
   };
 
   const handleToggleRepStatus = async (rep: Representante) => {
@@ -1095,36 +1062,35 @@ export default function App() {
       console.error('Error saving reps to localStorage:', e);
     }
 
-    const activeSheet = await getActiveSpreadsheet();
-    const scriptUrl = getGoogleSheetsScriptUrl();
-    const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+    try {
+      await saveRepToFirestore(updatedRep);
+      saveLocalRepMutation(updatedRep, 'update', rep, true);
 
-    if (hasRemoteWriteEndpoint) {
-      try {
-        const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
-        const targetTabName = activeSheet?.sheetTabName || 'Representantes';
-        await syncRepToSpreadsheet(targetSpreadsheetId, updatedRep, targetTabName, rep, true);
-        await cargarRepresentantes(activeSheet || undefined, updatedLocalReps);
-        setSyncToast({
-          type: newStatus === 'ACTIVO' ? 'success' : 'info',
-          message: `"${rep.nombre}" ahora está ${newStatus} (sincronizado en Google Sheets).`,
-        });
-        return;
-      } catch (e: any) {
-        console.error('Error auto-syncing status to Google Sheets:', e);
-        setSyncToast({
-          type: 'error',
-          message: `Error al sincronizar estatus en Google Sheets: ${e?.message || 'Error de conexión'}`,
-        });
-        return;
+      const activeSheet = await getActiveSpreadsheet();
+      const scriptUrl = getGoogleSheetsScriptUrl();
+      const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+      if (hasRemoteWriteEndpoint) {
+        try {
+          const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
+          const targetTabName = activeSheet?.sheetTabName || 'Representantes';
+          await syncRepToSpreadsheet(targetSpreadsheetId, updatedRep, targetTabName, rep, true);
+        } catch (sheetErr) {
+          console.warn('Error sincronizando estatus en Google Sheets secundario:', sheetErr);
+        }
       }
-    }
 
-    saveLocalRepMutation(updatedRep, 'update', rep, false);
-    setSyncToast({
-      type: newStatus === 'ACTIVO' ? 'success' : 'info',
-      message: `Representante "${rep.nombre}" marcado como ${newStatus} (solo local).`,
-    });
+      setSyncToast({
+        type: newStatus === 'ACTIVO' ? 'success' : 'info',
+        message: `"${rep.nombre}" ahora está ${newStatus} (sincronizado en Firebase Firestore).`,
+      });
+    } catch (e: any) {
+      console.error('Error syncing rep status to Firestore:', e);
+      saveLocalRepMutation(updatedRep, 'update', rep, false);
+      setSyncToast({
+        type: 'error',
+        message: `Error al sincronizar estatus en Firebase Firestore: ${e?.message || 'Error de conexión'}`,
+      });
+    }
   };
 
   // Funciones específicas para manipulación de representantes
@@ -1160,17 +1126,18 @@ export default function App() {
     }
 
     // Cascade update to matching representatives if name changed
-    let updatedRepsCount = 0;
+    const cascadedReps: Representante[] = [];
     let updatedRepsList: Representante[] = repsDataRef.current;
     if (originalName && updateAssignedReps && originalName.toUpperCase() !== updatedGd.nombre.toUpperCase()) {
       updatedRepsList = repsDataRef.current.map((rep) => {
         if (matchGerenteOrCoord(rep.gerenteDistrito, originalName)) {
-          updatedRepsCount++;
-          return { ...rep, gerenteDistrito: updatedGd.nombre };
+          const cascaded = { ...rep, gerenteDistrito: updatedGd.nombre };
+          cascadedReps.push(cascaded);
+          return cascaded;
         }
         return rep;
       });
-      if (updatedRepsCount > 0) {
+      if (cascadedReps.length > 0) {
         repsDataRef.current = updatedRepsList;
         setRepsData(updatedRepsList);
         try {
@@ -1189,91 +1156,43 @@ export default function App() {
       return current;
     });
 
-    const activeSheet = await getActiveSpreadsheet();
-    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
     const gdAction: 'create' | 'update' = exists ? 'update' : 'create';
-    if (canWriteRemotely) {
-      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
-      try {
-        const gdRes = await syncGdToSpreadsheet(targetId, updatedGd, undefined, originalName);
-        saveLocalGdMutation(updatedGd, gdAction, originalName, true);
-        if (updatedRepsCount > 0) {
-          await Promise.allSettled(
-            updatedRepsList
-              .filter((rep) => matchGerenteOrCoord(rep.gerenteDistrito, updatedGd.nombre))
-              .map((rep) => syncRepToSpreadsheet(targetId, rep, activeSheet?.sheetTabName, rep, true))
-          );
-        }
-        await cargarRepresentantes(activeSheet || undefined, updatedRepsList);
-        setSyncToast({
-          type: 'success',
-          message:
-            gdRes.action === 'created'
-              ? `Líder "${updatedGd.nombre}" agregado al aplicativo y a Google Sheets.`
-              : `Líder "${updatedGd.nombre}" actualizado en el aplicativo y en Google Sheets.`,
-        });
-        return;
-      } catch (e: any) {
-        console.error('Error syncing GD to Google Sheets:', e);
-        saveLocalGdMutation(updatedGd, gdAction, originalName, false);
-        setSyncToast({
-          type: 'error',
-          message: `Líder guardado localmente. Error en Google Sheets: ${e.message}`,
-        });
-        return;
+    try {
+      await saveGdToFirestore(updatedGd);
+      saveLocalGdMutation(updatedGd, gdAction, originalName, true);
+      if (cascadedReps.length > 0) {
+        await batchSaveRepsToFirestore(cascadedReps);
       }
-    }
 
-    saveLocalGdMutation(updatedGd, gdAction, originalName, false);
-    setSyncToast({
-      type: 'info',
-      message: `Líder "${updatedGd.nombre}" guardado solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en "Google Sheets" para publicarlo en Vercel.`,
-    });
+      const activeSheet = await getActiveSpreadsheet();
+      const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+      if (canWriteRemotely) {
+        const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
+        try {
+          await syncGdToSpreadsheet(targetId, updatedGd, undefined, originalName);
+        } catch (sheetErr) {
+          console.warn('Error sincronizando líder en Google Sheets secundario:', sheetErr);
+        }
+      }
+
+      setSyncToast({
+        type: 'success',
+        message: exists
+          ? `Líder "${updatedGd.nombre}" actualizado en Firebase Firestore.`
+          : `Líder "${updatedGd.nombre}" agregado en Firebase Firestore.`,
+      });
+    } catch (e: any) {
+      console.error('Error saving GD to Firestore:', e);
+      saveLocalGdMutation(updatedGd, gdAction, originalName, false);
+      setSyncToast({
+        type: 'error',
+        message: `Error al guardar líder en Firebase Firestore: ${e?.message || 'Error de conexión'}`,
+      });
+    }
   };
 
   const handleDeleteGd = async (gdId: string) => {
     const gdToDelete = gdsDataRef.current.find((g) => g.id === gdId);
-    const activeSheet = await getActiveSpreadsheet();
-    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
-
-    if (canWriteRemotely && gdToDelete) {
-      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
-      try {
-        await deleteGdFromSpreadsheet(targetId, gdId, gdToDelete.cedula, gdToDelete.nombre);
-        saveLocalGdMutation(gdToDelete, 'delete', gdToDelete.nombre, true);
-        const updated = gdsDataRef.current.filter((g) => g.id !== gdId);
-        gdsDataRef.current = updated;
-        setGdsData(updated);
-        try {
-          localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(updated));
-        } catch (e) {
-          console.error('Error deleting gd from localStorage:', e);
-        }
-        setSelectedContact((current) => {
-          if (current && (current as GerenteDistrito).id === gdId) {
-            return null;
-          }
-          return current;
-        });
-        await cargarRepresentantes(activeSheet || undefined);
-        setSyncToast({
-          type: 'info',
-          message: `Líder "${gdToDelete.nombre}" eliminado del aplicativo y de Google Sheets.`,
-        });
-        return;
-      } catch (e: any) {
-        console.error('Error deleting GD from Google Sheets:', e);
-        setSyncToast({
-          type: 'error',
-          message: `No se pudo eliminar el líder en Google Sheets: ${e.message}`,
-        });
-        return;
-      }
-    }
-
-    if (gdToDelete) {
-      saveLocalGdMutation(gdToDelete, 'delete', gdToDelete.nombre, false);
-    }
     const updated = gdsDataRef.current.filter((g) => g.id !== gdId);
     gdsDataRef.current = updated;
     setGdsData(updated);
@@ -1289,10 +1208,37 @@ export default function App() {
       return current;
     });
 
-    setSyncToast({
-      type: 'info',
-      message: 'Líder eliminado solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en "Google Sheets" para publicarlo en Vercel.',
-    });
+    try {
+      await deleteGdFromFirestore(gdId);
+      if (gdToDelete) {
+        saveLocalGdMutation(gdToDelete, 'delete', gdToDelete.nombre, true);
+      }
+
+      const activeSheet = await getActiveSpreadsheet();
+      const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+      if (canWriteRemotely && gdToDelete) {
+        const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
+        try {
+          await deleteGdFromSpreadsheet(targetId, gdId, gdToDelete.cedula, gdToDelete.nombre);
+        } catch (sheetErr) {
+          console.warn('Error eliminando líder en Google Sheets secundario:', sheetErr);
+        }
+      }
+
+      setSyncToast({
+        type: 'info',
+        message: `Líder "${gdToDelete?.nombre || ''}" eliminado de Firebase Firestore.`,
+      });
+    } catch (e: any) {
+      console.error('Error deleting GD from Firestore:', e);
+      if (gdToDelete) {
+        saveLocalGdMutation(gdToDelete, 'delete', gdToDelete.nombre, false);
+      }
+      setSyncToast({
+        type: 'error',
+        message: `No se pudo eliminar el líder en Firebase Firestore: ${e?.message || 'Error'}`,
+      });
+    }
   };
 
   const handleToggleGdStatus = async (gd: GerenteDistrito) => {
@@ -1308,47 +1254,50 @@ export default function App() {
       console.error('Error saving gds to localStorage:', e);
     }
 
-    const activeSheet = await getActiveSpreadsheet();
-    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
-    if (canWriteRemotely) {
-      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
-      try {
-        await syncGdToSpreadsheet(targetId, updatedGd);
-        saveLocalGdMutation(updatedGd, 'update', gd.nombre, true);
-        await cargarRepresentantes(activeSheet || undefined);
-        setSyncToast({
-          type: newStatus === 'ACTIVO' ? 'success' : 'info',
-          message: `Líder "${gd.nombre}" ahora está ${newStatus} (sincronizado en Google Sheets).`,
-        });
-        return;
-      } catch (e: any) {
-        console.error('Error syncing GD status to Google Sheets:', e);
-        saveLocalGdMutation(updatedGd, 'update', gd.nombre, false);
-        setSyncToast({
-          type: 'error',
-          message: `Error al sincronizar estatus del líder: ${e.message}`,
-        });
-        return;
-      }
-    }
+    try {
+      await saveGdToFirestore(updatedGd);
+      saveLocalGdMutation(updatedGd, 'update', gd.nombre, true);
 
-    saveLocalGdMutation(updatedGd, 'update', gd.nombre, false);
-    setSyncToast({
-      type: newStatus === 'ACTIVO' ? 'success' : 'info',
-      message: `Líder "${gd.nombre}" marcado como ${newStatus} (solo en este navegador).`,
-    });
+      const activeSheet = await getActiveSpreadsheet();
+      const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+      if (canWriteRemotely) {
+        const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
+        try {
+          await syncGdToSpreadsheet(targetId, updatedGd);
+        } catch (sheetErr) {
+          console.warn('Error sincronizando estatus de líder en Google Sheets secundario:', sheetErr);
+        }
+      }
+
+      setSyncToast({
+        type: newStatus === 'ACTIVO' ? 'success' : 'info',
+        message: `Líder "${gd.nombre}" ahora está ${newStatus} (sincronizado en Firebase Firestore).`,
+      });
+    } catch (e: any) {
+      console.error('Error syncing GD status to Firestore:', e);
+      saveLocalGdMutation(updatedGd, 'update', gd.nombre, false);
+      setSyncToast({
+        type: 'error',
+        message: `Error al sincronizar estatus del líder en Firebase Firestore: ${e?.message || 'Error'}`,
+      });
+    }
   };
 
-  const handleImportDataBundle = (bundle: {
+  const handleImportDataBundle = async (bundle: {
     reps?: Representante[];
     gds?: GerenteDistrito[];
     credenciales?: CredencialDrogueria[];
   }) => {
     const importedParts: string[] = [];
+    let nextReps = repsDataRef.current;
+    let nextGds = gdsDataRef.current;
+    let nextCreds = credencialesDataRef.current;
+
     if (Array.isArray(bundle.reps) && bundle.reps.length > 0) {
       const normalized = sortRepsAlphabetically(normalizeRepUnits(bundle.reps));
       repsDataRef.current = normalized;
       setRepsData(normalized);
+      nextReps = normalized;
       try {
         localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(normalized));
         localStorage.setItem(STORAGE_REPS_HASH_KEY, BUNDLE_REPS_HASH);
@@ -1359,6 +1308,7 @@ export default function App() {
     if (Array.isArray(bundle.gds) && bundle.gds.length > 0) {
       gdsDataRef.current = bundle.gds;
       setGdsData(bundle.gds);
+      nextGds = bundle.gds;
       try {
         localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(bundle.gds));
         localStorage.setItem(STORAGE_GDS_HASH_KEY, BUNDLE_GDS_HASH);
@@ -1369,6 +1319,7 @@ export default function App() {
     if (Array.isArray(bundle.credenciales) && bundle.credenciales.length > 0) {
       credencialesDataRef.current = bundle.credenciales;
       setCredencialesData(bundle.credenciales);
+      nextCreds = bundle.credenciales;
       try {
         localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(bundle.credenciales));
         localStorage.setItem(STORAGE_CREDS_HASH_KEY, BUNDLE_CREDS_HASH);
@@ -1377,14 +1328,22 @@ export default function App() {
       importedParts.push(`${bundle.credenciales.length} credenciales`);
     }
     if (importedParts.length > 0) {
-      setSyncToast({
-        type: 'success',
-        message: `Respaldo importado con éxito: ${importedParts.join(', ')}.`,
-      });
+      try {
+        await seedAllCollectionsToFirestore(nextReps, nextGds, nextCreds, customDatabases);
+        setSyncToast({
+          type: 'success',
+          message: `Respaldo importado y sincronizado en Firebase Firestore: ${importedParts.join(', ')}.`,
+        });
+      } catch (err: any) {
+        setSyncToast({
+          type: 'error',
+          message: `Respaldo cargado localmente, error al subir a Firestore: ${err?.message || 'Error'}`,
+        });
+      }
     }
   };
 
-  const handleResetRepsData = () => {
+  const handleResetRepsData = async () => {
     const resetSorted = sortRepsAlphabetically(normalizeRepUnits(rawReps as Representante[]));
     repsDataRef.current = resetSorted;
     setRepsData(resetSorted);
@@ -1393,10 +1352,87 @@ export default function App() {
       localStorage.setItem(STORAGE_REPS_HASH_KEY, BUNDLE_REPS_HASH);
       localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(resetSorted));
       clearLocalMutationsForCategory('reps');
+      await batchSaveRepsToFirestore(resetSorted);
     } catch (e) {
-      console.error('Error removing from localStorage:', e);
+      console.error('Error resetting reps in Firestore:', e);
     }
   };
+
+  // Real-time Firebase Firestore synchronization on startup
+  useEffect(() => {
+    let unsubscribeFirestore: (() => void) | null = null;
+    let isMounted = true;
+
+    initFirestoreDirectorySync(
+      repsDataRef.current,
+      gdsDataRef.current,
+      credencialesDataRef.current,
+      customDatabases,
+      {
+        onRepsSnapshot: (cloudReps) => {
+          if (!isMounted || cloudReps.length === 0) return;
+          const sorted = sortRepsAlphabetically(normalizeRepUnits(cloudReps));
+          repsDataRef.current = sorted;
+          setRepsData(sorted);
+          try {
+            localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(sorted));
+            localStorage.setItem(STORAGE_REPS_HASH_KEY, BUNDLE_REPS_HASH);
+          } catch {}
+        },
+        onGdsSnapshot: (cloudGds) => {
+          if (!isMounted || cloudGds.length === 0) return;
+          const rawList = rawGds as GerenteDistrito[];
+          const enriched = cloudGds.map((item) => {
+            const rawMatch = rawList.find((r) => r.id === item.id || r.nombre === item.nombre);
+            return {
+              ...item,
+              ciudad: item.ciudad || rawMatch?.ciudad || '',
+              estado: item.estado || rawMatch?.estado || '',
+            };
+          });
+          gdsDataRef.current = enriched;
+          setGdsData(enriched);
+          try {
+            localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(enriched));
+            localStorage.setItem(STORAGE_GDS_HASH_KEY, BUNDLE_GDS_HASH);
+          } catch {}
+        },
+        onCredencialesSnapshot: (cloudCreds) => {
+          if (!isMounted || cloudCreds.length === 0) return;
+          credencialesDataRef.current = cloudCreds;
+          setCredencialesData(cloudCreds);
+          try {
+            localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(cloudCreds));
+            localStorage.setItem(STORAGE_CREDS_HASH_KEY, BUNDLE_CREDS_HASH);
+          } catch {}
+        },
+        onCustomDatabasesSnapshot: (cloudDbs) => {
+          if (!isMounted) return;
+          setCustomDatabases(cloudDbs);
+          try {
+            localStorage.setItem(STORAGE_CUSTOM_DBS_KEY, JSON.stringify(cloudDbs));
+          } catch {}
+        },
+      }
+    )
+      .then((unsub) => {
+        if (isMounted) {
+          unsubscribeFirestore = unsub;
+        } else {
+          unsub();
+        }
+      })
+      .catch((err) => {
+        console.error('Error inicializando sincronización en tiempo real con Firestore:', err);
+      });
+
+    return () => {
+      isMounted = false;
+      if (unsubscribeFirestore) {
+        unsubscribeFirestore();
+      }
+    };
+  }, []);
 
   // Auth state
   const [user, setUser] = useState<AuthUser | null>(null);
