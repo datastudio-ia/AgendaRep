@@ -99,10 +99,6 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                   {contact.nombre}
                 </h3>
                 <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                  <div className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-white/20 text-white px-2 py-0.5 rounded-full border border-white/20">
-                    <Tag className="w-2.5 h-2.5 shrink-0" />
-                    <span>Sector: {contact.codigoSector || 'N/A'}</span>
-                  </div>
                   <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-white/95 bg-black/20 px-2 py-0.5 rounded-full border border-white/15">
                     <MapPin className="w-2.5 h-2.5 shrink-0 text-white/90" />
                     <span className="truncate max-w-[150px]">{locationDisplay}</span>
@@ -234,7 +230,37 @@ export const ContactModal: React.FC<ContactModalProps> = ({
 
         {/* Detailed Data List - Single-column stack with 14px values */}
         <div className="p-3 space-y-2 flex-1 overflow-y-auto overflow-x-hidden">
-          {/* 1. Cédula */}
+          {/* 1. Sector (Primer campo copiable) */}
+          <div className="flex items-center justify-between p-2.5 bg-[#FAF8F5] rounded-xl border border-[#EAE5E1]">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="w-7 h-7 rounded-lg bg-white flex items-center justify-center text-theme-primary shrink-0 border border-[#EAE5E1]">
+                <Tag className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider leading-none">
+                  Sector
+                </div>
+                <div className="text-sm font-bold text-[#1A1A1E] font-mono tabular-nums mt-0.5 truncate">
+                  {contact.codigoSector || 'N/A'}
+                </div>
+              </div>
+            </div>
+            {contact.codigoSector && (
+              <button
+                onClick={() => handleCopy(contact.codigoSector, 'codigoSector')}
+                className="p-1.5 text-slate-400 hover:text-theme-primary hover:bg-white rounded-lg transition-colors cursor-pointer shrink-0 ml-1"
+                title="Copiar sector"
+              >
+                {copiedField === 'codigoSector' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* 2. Cédula */}
           <div className="flex items-center justify-between p-2.5 bg-[#FAF8F5] rounded-xl border border-[#EAE5E1]">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <div className="w-7 h-7 rounded-lg bg-white flex items-center justify-center text-theme-primary shrink-0 border border-[#EAE5E1]">

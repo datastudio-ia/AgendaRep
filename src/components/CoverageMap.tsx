@@ -22,6 +22,7 @@ import {
   RotateCcw,
   CheckCircle2,
   Info,
+  Copy,
 } from 'lucide-react';
 import { getWhatsAppUrl, getTelUrl, downloadVCard } from '../utils/phoneUtils';
 import { VENEZUELA_STATES_PATHS, VenezuelaStatePath } from '../data/venezuelaSvgMap';
@@ -1239,6 +1240,7 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
   // Reps filter & search in the right inspector panel
   const [repFilterType, setRepFilterType] = useState<'all' | 'comercial' | 'medica'>('all');
   const [repSearchQuery, setRepSearchQuery] = useState('');
+  const [copiedStateData, setCopiedStateData] = useState(false);
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const handleSelectState = useCallback((stateId: string | null) => {
@@ -1531,6 +1533,127 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
   // Overall totals
   const totalRepsCovered = typeFilteredReps.length;
 
+  const handleCopyStateData = useCallback(async () => {
+    if (!activeState) return;
+
+    const cleanCell = (val?: string | null) =>
+      (val || '').replace(/[\t\r\n]+/g, ' ').trim();
+
+    const rows: Array<[string, string]> = [];
+    rows.push([
+      `ESTADO: ${cleanCell(activeState.name).toUpperCase()} (${cleanCell(activeState.regionName).toUpperCase()})`,
+      '',
+    ]);
+    if (activeState.description) {
+      rows.push([`Cobertura: ${cleanCell(activeState.description)}`, '']);
+    }
+    rows.push([
+      `Total Representantes: ${filteredActiveReps.length} (${activeState.comerciales} Comercial / ${activeState.visitaMedica} Visita Médica)`,
+      '',
+    ]);
+    rows.push(['', '']);
+
+    rows.push(['LIDERAZGO: GD Y COORDINACIÓN', '']);
+    if (activeState.gdsList.length > 0) {
+      activeState.gdsList.forEach((gd) => {
+        rows.push([
+          cleanCell(gd.nombre).toUpperCase(),
+          cleanCell(gd.cargo).toUpperCase(),
+        ]);
+      });
+    } else {
+      const fallbackManagers = Array.from(
+        new Set(activeState.repsList.map((r) => r.gerenteDistrito).filter(Boolean))
+      );
+      if (fallbackManagers.length > 0) {
+        fallbackManagers.forEach((mName) => {
+          rows.push([cleanCell(mName).toUpperCase(), 'GERENTE DE DISTRITO']);
+        });
+      } else {
+        rows.push([`Gerencia centralizada desde ${cleanCell(activeState.regionName)}`, '']);
+      }
+    }
+
+    rows.push(['', '']);
+    rows.push([`REPRESENTANTES ASIGNADOS (${filteredActiveReps.length})`, '']);
+    if (filteredActiveReps.length > 0) {
+      filteredActiveReps.forEach((rep) => {
+        const unitLabel = normalizeUnitName(rep.unidadNegocio);
+        rows.push([
+          cleanCell(rep.nombre).toUpperCase(),
+          cleanCell(unitLabel).toUpperCase(),
+        ]);
+      });
+    } else {
+      rows.push(['Sin representantes asignados.', '']);
+    }
+
+    const tsvText = rows.map(([colA, colB]) => `${colA}\t${colB}`).join('\r\n');
+
+    const escapeHtml = (str: string) =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const htmlTable = `<meta charset="utf-8"><table><tbody>${rows
+      .map(
+        ([colA, colB]) =>
+          `<tr><td>${escapeHtml(colA)}</td><td>${escapeHtml(colB)}</td></tr>`
+      )
+      .join('')}</tbody></table>`;
+
+    let copiedWithRichClipboard = false;
+    const handleCopyEvent = (e: ClipboardEvent) => {
+      if (e.clipboardData) {
+        e.preventDefault();
+        e.clipboardData.setData('text/plain', tsvText);
+        e.clipboardData.setData('text/html', htmlTable);
+        copiedWithRichClipboard = true;
+      }
+    };
+
+    document.addEventListener('copy', handleCopyEvent);
+    try {
+      const tempTextarea = document.createElement('textarea');
+      tempTextarea.value = tsvText;
+      tempTextarea.setAttribute('readonly', '');
+      tempTextarea.style.position = 'fixed';
+      tempTextarea.style.left = '-9999px';
+      tempTextarea.style.top = '0';
+      document.body.appendChild(tempTextarea);
+      tempTextarea.focus();
+      tempTextarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempTextarea);
+    } catch {
+      // ignore fallback errors
+    } finally {
+      document.removeEventListener('copy', handleCopyEvent);
+    }
+
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const item = new ClipboardItem({
+          'text/plain': new Blob([tsvText], { type: 'text/plain' }),
+          'text/html': new Blob([htmlTable], { type: 'text/html' }),
+        });
+        await navigator.clipboard.write([item]);
+        copiedWithRichClipboard = true;
+      }
+    } catch {
+      // ClipboardItem write may be restricted in iframe; execCommand fallback above handles it
+    }
+
+    if (!copiedWithRichClipboard && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(tsvText);
+    }
+
+    setCopiedStateData(true);
+    setTimeout(() => setCopiedStateData(false), 2500);
+  }, [activeState, filteredActiveReps]);
+
   return (
     <div className="flex flex-col gap-3 sm:gap-6 w-full max-w-full overflow-x-hidden">
       {/* 1. Header Card con controles integrados (Region, Linea, Todos) */}
@@ -1637,6 +1760,28 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyStateData}
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 border shadow-2xs ${
+                      copiedStateData
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-blue-50 text-[#0850FD] hover:bg-[#0850FD] hover:text-white border-blue-200'
+                    }`}
+                    title="Copiar datos completos de liderazgo y representantes asignados"
+                  >
+                    {copiedStateData ? (
+                      <>
+                        <Check className="w-3 h-3 shrink-0" />
+                        <span>¡Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 shrink-0" />
+                        <span>Copiar Datos</span>
+                      </>
+                    )}
+                  </button>
                   {onFilterByRegion && activeState.region && (
                     <button
                       onClick={() => onFilterByRegion(activeState.region || '')}

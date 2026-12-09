@@ -1,14 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { Representante, GerenteDistrito, isRepActive, isGdActive } from '../types/contact';
 import {
-  Search,
-  X,
   Stethoscope,
   ShoppingBag,
   Layers,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
   Network,
 } from 'lucide-react';
 
@@ -19,64 +14,26 @@ interface HierarchyTreeProps {
   onSelectGd: (gd: GerenteDistrito) => void;
 }
 
-type OrgPaletteKey = 'sage_sand' | 'ocean_mist' | 'warm_pastel';
-
-interface OrgPaletteConfig {
-  label: string;
-  canvasBg: string;
-  connectorColor: string;
-  rootNode: string;
-  leaderMedicaNode: string;
-  leaderComercialNode: string;
-  managerNode: string;
-  rowStyles: string[];
-}
-
-const ORG_PALETTES: Record<OrgPaletteKey, OrgPaletteConfig> = {
-  sage_sand: {
-    label: 'Salvia & Arena',
-    canvasBg: 'bg-gradient-to-b from-[#EAF3FF] via-[#EFF6FF] to-[#E5F0FE] border-blue-200/80',
-    connectorColor: 'bg-[#94A3B8]',
-    rootNode: 'bg-[#1F2933] text-[#F8FAFC] border-[#111827]',
-    leaderMedicaNode: 'bg-[#2C5E55] text-white border-[#1F463F]',
-    leaderComercialNode: 'bg-[#3D4E6D] text-white border-[#2B3952]',
-    managerNode: 'bg-[#323F4B] hover:bg-[#1F2933] text-white border-[#1F2933]',
-    rowStyles: [
-      'bg-[#E3EFEA] hover:bg-[#D2E5DD] border-[#B3CFC3] text-[#1B332A]', // Salvia suave
-      'bg-[#F4ECE1] hover:bg-[#EADBC8] border-[#D5C3AA] text-[#3A2E1F]', // Arena cálida
-      'bg-[#E6EBF2] hover:bg-[#D5DFEC] border-[#B6C5D8] text-[#1F2D3D]', // Bruma azulada
-      'bg-[#F3E5E2] hover:bg-[#E9D2CD] border-[#D4B5AE] text-[#3D2520]', // Arcilla suave
-    ],
+const INTERFACE_LIGHT_PALETTE = {
+  canvasBg: 'bg-gradient-to-b from-[#F0F7FF] via-[#F5F9FF] to-[#EAF3FF] border-blue-200/80',
+  connectorColor: 'bg-blue-300/90',
+  leaderMedicaNode:
+    'bg-gradient-to-r from-[#DBEAFE] to-[#BFDBFE] text-[#1E3A8A] border-2 border-[#60A5FA] shadow-xs',
+  leaderComercialNode:
+    'bg-[#0D9088] text-white border-2 border-[#0A6E68] shadow-xs',
+  blueTeam: {
+    managerNode:
+      'bg-[#93C5FD] hover:bg-[#60A5FA] text-[#0F172A] border border-[#3B82F6] shadow-xs',
+    repNode:
+      'bg-[#DBEAFE] hover:bg-[#BFDBFE] text-[#1E3A8A] border border-[#93C5FD] shadow-2xs',
+    teamConnector: 'bg-[#60A5FA]',
   },
-  ocean_mist: {
-    label: 'Océano & Bruma',
-    canvasBg: 'bg-gradient-to-b from-[#EAF3FF] via-[#EFF6FF] to-[#E5F0FE] border-blue-200/80',
-    connectorColor: 'bg-[#94A3B8]',
-    rootNode: 'bg-[#0F172A] text-white border-[#020617]',
-    leaderMedicaNode: 'bg-[#0E7490] text-white border-[#155E75]',
-    leaderComercialNode: 'bg-[#1D4ED8] text-white border-[#1E40AF]',
-    managerNode: 'bg-[#1E293B] hover:bg-[#0F172A] text-white border-[#0F172A]',
-    rowStyles: [
-      'bg-[#E0F2FE] hover:bg-[#BAE6FD] border-[#93C5FD] text-[#0C4A6E]', // Cielo tenue
-      'bg-[#CCFBF1] hover:bg-[#99F6E4] border-[#5EEAD4] text-[#134E4A]', // Turquesa pálido
-      'bg-[#E0E7FF] hover:bg-[#C7D2FE] border-[#A5B4FC] text-[#1E1B4B]', // Índigo bruma
-      'bg-[#F8FAFC] hover:bg-[#E2E8F0] border-[#CBD5E1] text-[#0F172A]', // Pizarra perla
-    ],
-  },
-  warm_pastel: {
-    label: 'Pastel Suave',
-    canvasBg: 'bg-gradient-to-b from-[#EAF3FF] via-[#EFF6FF] to-[#E5F0FE] border-blue-200/80',
-    connectorColor: 'bg-[#94A3B8]',
-    rootNode: 'bg-[#292524] text-white border-[#1C1917]',
-    leaderMedicaNode: 'bg-[#44403C] text-white border-[#292524]',
-    leaderComercialNode: 'bg-[#57534E] text-white border-[#44403C]',
-    managerNode: 'bg-[#3F3B39] hover:bg-[#292524] text-white border-[#292524]',
-    rowStyles: [
-      'bg-[#F9F0C7] hover:bg-[#F3E5A8] border-[#DEC983] text-[#3B3212]', // Crema vainilla
-      'bg-[#E5E3F7] hover:bg-[#D4D0F2] border-[#B7B2E0] text-[#262344]', // Lavanda tenue
-      'bg-[#E2F4DC] hover:bg-[#CFEBC6] border-[#AFD4A3] text-[#1D3616]', // Menta pastel
-      'bg-[#F7DFDC] hover:bg-[#F0CBC6] border-[#D9AEA8] text-[#401F1B]', // Coral empolvado
-    ],
+  greenTeam: {
+    managerNode:
+      'bg-[#0D9088] hover:bg-[#0B7A73] text-white border border-[#096963] shadow-xs',
+    repNode:
+      'bg-[#D2F0EE] hover:bg-[#B8E6E2] text-[#08544F] border border-[#7ACBC5] shadow-2xs',
+    teamConnector: 'bg-[#0D9088]',
   },
 };
 
@@ -87,20 +44,59 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
   onSelectGd,
 }) => {
   const [activeDivision, setActiveDivision] = useState<'medica' | 'comercial' | 'all'>('medica');
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedRegion, setSelectedRegion] = useState<string>('all');
-  const [zoom, setZoom] = useState<number>(100);
 
-  const palette = ORG_PALETTES.sage_sand;
+  const palette = INTERFACE_LIGHT_PALETTE;
 
-  // Unique regions list for quick filtering
+  // Group managers by division
+  const medicaGds = useMemo(() => {
+    return gds.filter(
+      (g) =>
+        g.supervisor?.toUpperCase() === 'ISABEL MEDINA' ||
+        !g.cargo.toUpperCase().includes('COORDINADOR')
+    );
+  }, [gds]);
+
+  const comercialGds = useMemo(() => {
+    return gds.filter(
+      (g) =>
+        g.supervisor?.toUpperCase() === 'JUANITA HURTADO' ||
+        g.cargo.toUpperCase().includes('COORDINADOR')
+    );
+  }, [gds]);
+
+  // Unique regions list filtered dynamically according to the selected representative division
   const availableRegions = useMemo(() => {
+    const sourceGds =
+      activeDivision === 'medica'
+        ? medicaGds
+        : activeDivision === 'comercial'
+        ? comercialGds
+        : gds;
     const set = new Set<string>();
-    gds.forEach((g) => {
+    sourceGds.forEach((g) => {
       if (g.region) set.add(g.region.trim().toUpperCase());
     });
     return Array.from(set).sort();
-  }, [gds]);
+  }, [gds, medicaGds, comercialGds, activeDivision]);
+
+  const handleSelectDivision = (division: 'medica' | 'comercial' | 'all') => {
+    setActiveDivision(division);
+    if (selectedRegion !== 'all') {
+      const targetGds =
+        division === 'medica'
+          ? medicaGds
+          : division === 'comercial'
+          ? comercialGds
+          : gds;
+      const hasRegion = targetGds.some(
+        (g) => g.region?.trim().toUpperCase() === selectedRegion.toUpperCase()
+      );
+      if (!hasRegion) {
+        setSelectedRegion('all');
+      }
+    }
+  };
 
   // Robust lookup of reps by manager with alias and canonical resolution
   const managerToReps = useMemo(() => {
@@ -128,60 +124,31 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
     return map;
   }, [reps, gds]);
 
-  // Group managers by division
-  const medicaGds = useMemo(() => {
-    return gds.filter(
-      (g) =>
-        g.supervisor?.toUpperCase() === 'ISABEL MEDINA' ||
-        !g.cargo.toUpperCase().includes('COORDINADOR')
-    );
-  }, [gds]);
-
-  const comercialGds = useMemo(() => {
-    return gds.filter(
-      (g) =>
-        g.supervisor?.toUpperCase() === 'JUANITA HURTADO' ||
-        g.cargo.toUpperCase().includes('COORDINADOR')
-    );
-  }, [gds]);
-
-  // Filter managers based on search query and region
+  // Filter managers based on selected region
   const filterManagers = (list: GerenteDistrito[]) => {
     return list.filter((gd) => {
-      const team = managerToReps[gd.nombre.trim()] || [];
       const matchesRegion =
         selectedRegion === 'all' ||
-        gd.region?.toUpperCase().includes(selectedRegion.toUpperCase());
-
-      if (!matchesRegion) return false;
-      if (!searchQuery.trim()) return true;
-
-      const q = searchQuery.toLowerCase().trim();
-      const matchGd =
-        gd.nombre.toLowerCase().includes(q) ||
-        gd.region.toLowerCase().includes(q);
-
-      const matchAnyRep = team.some((r) => r.nombre.toLowerCase().includes(q));
-      return matchGd || matchAnyRep;
+        gd.region?.trim().toUpperCase() === selectedRegion.toUpperCase();
+      return matchesRegion;
     });
   };
 
   const filteredMedicaGds = useMemo(
     () => filterManagers(medicaGds),
-    [medicaGds, managerToReps, selectedRegion, searchQuery]
+    [medicaGds, selectedRegion]
   );
   const filteredComercialGds = useMemo(
     () => filterManagers(comercialGds),
-    [comercialGds, managerToReps, selectedRegion, searchQuery]
+    [comercialGds, selectedRegion]
   );
 
-  // Render an organigrama branch with the selected color palette
+  // Render an organigrama branch alternating Blue and Green by team (Leader + their Representatives)
   const renderOrgChartBranch = (
     secondLeaderName: string,
     managers: GerenteDistrito[],
     branchType: 'medica' | 'comercial'
   ) => {
-    const q = searchQuery.toLowerCase().trim();
     const leaderNodeClass =
       branchType === 'medica' ? palette.leaderMedicaNode : palette.leaderComercialNode;
 
@@ -189,7 +156,7 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
       <div className="flex flex-col items-center w-full">
         {/* National Division Leader Pill Node */}
         <div
-          className={`px-8 py-3.5 rounded-full border shadow-sm min-w-[220px] max-w-[290px] text-center ${leaderNodeClass}`}
+          className={`px-8 py-3.5 rounded-full min-w-[220px] max-w-[290px] text-center ${leaderNodeClass}`}
         >
           <span className="text-xs sm:text-sm font-extrabold tracking-tight block leading-snug">
             {secondLeaderName}
@@ -199,23 +166,20 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
         {/* Vertical Stem from Leader down to Horizontal Branching Bar */}
         {managers.length > 0 && <div className={`w-0.5 h-7 ${palette.connectorColor}`} />}
 
-        {/* Manager Columns + Subordinate Vertical Chains */}
+        {/* Manager Columns + Subordinate Vertical Chains (alternating Blue and Green by team) */}
         {managers.length > 0 ? (
           <div className="flex items-start justify-center w-full">
             {managers.map((gd, colIdx) => {
-              const rawTeam = managerToReps[gd.nombre.trim()] || [];
-              const teamReps = q
-                ? rawTeam.filter(
-                    (r) =>
-                      r.nombre.toLowerCase().includes(q) ||
-                      gd.nombre.toLowerCase().includes(q)
-                  )
-                : rawTeam;
+              const teamReps = managerToReps[gd.nombre.trim()] || [];
 
               const isFirst = colIdx === 0;
               const isLast = colIdx === managers.length - 1;
               const isSingle = managers.length === 1;
               const gdActive = isGdActive(gd);
+
+              // Alternar colores Azul y Verde por equipo (líder + sus representantes)
+              const isBlueTeam = colIdx % 2 === 0;
+              const teamTheme = isBlueTeam ? palette.blueTeam : palette.greenTeam;
 
               return (
                 <div
@@ -239,38 +203,36 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                   )}
 
                   {/* Vertical drop stem into Manager Box */}
-                  <div className={`w-0.5 h-6 ${palette.connectorColor}`} />
+                  <div className={`w-0.5 h-6 ${teamTheme.teamConnector}`} />
 
                   {/* Manager / Coordinator Rectangular Node (Name Only) */}
                   <button
                     type="button"
                     onClick={() => onSelectGd(gd)}
-                    className={`w-full min-h-[58px] px-3.5 py-3 rounded-xl border shadow-xs flex items-center justify-center text-center transition-all cursor-pointer ${palette.managerNode} ${
+                    className={`w-full min-h-[58px] px-3.5 py-3 rounded-xl flex items-center justify-center text-center transition-all cursor-pointer ${teamTheme.managerNode} ${
                       !gdActive ? 'opacity-75' : ''
                     }`}
                     title={`Ver ficha de ${gd.nombre}`}
                   >
-                    <span className="text-xs font-bold tracking-tight leading-snug break-words">
+                    <span className="text-xs font-extrabold tracking-tight leading-snug break-words">
                       {gd.nombre}
                     </span>
                   </button>
 
-                  {/* Vertical Chain of Collaborators (Representantes) */}
-                  {teamReps.map((rep, rowIdx) => {
-                    const rowStyle =
-                      palette.rowStyles[rowIdx % palette.rowStyles.length];
+                  {/* Vertical Chain of Collaborators (Representantes del mismo color de su líder) */}
+                  {teamReps.map((rep) => {
                     const repActive = isRepActive(rep);
 
                     return (
                       <React.Fragment key={rep.id}>
                         {/* Vertical connector line between boxes */}
-                        <div className={`w-0.5 h-4 ${palette.connectorColor}`} />
+                        <div className={`w-0.5 h-4 ${teamTheme.teamConnector}`} />
 
                         {/* Collaborator Rectangular Node (Name Only) */}
                         <button
                           type="button"
                           onClick={() => onSelectRep(rep)}
-                          className={`w-full min-h-[52px] px-3 py-2.5 rounded-xl border shadow-2xs flex items-center justify-center text-center transition-all cursor-pointer ${rowStyle} ${
+                          className={`w-full min-h-[52px] px-3 py-2.5 rounded-xl flex items-center justify-center text-center transition-all cursor-pointer ${teamTheme.repNode} ${
                             !repActive ? 'opacity-60' : ''
                           }`}
                           title={`Ver ficha de ${rep.nombre}`}
@@ -299,10 +261,10 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
     <div className="flex flex-col gap-4 sm:gap-5 w-full max-w-full overflow-x-hidden animate-in fade-in duration-200">
       {/* Header & Filter Card */}
       <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-5 border border-[#EAE5E1] shadow-2xs flex flex-col gap-3.5 w-full">
-        {/* Top Row: Title + Palette Selector + Division Selector */}
+        {/* Top Row: Title + Division Selector */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-[#2C5E55] text-white flex items-center justify-center shadow-2xs shrink-0">
+            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl theme-gradient-bg text-white flex items-center justify-center shadow-2xs shrink-0">
               <Network className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
@@ -320,11 +282,11 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
             <div className="grid grid-cols-3 sm:inline-flex p-1 bg-[#F8F4F2] rounded-xl sm:rounded-full border border-[#EAE5E1] w-full sm:w-auto">
               <button
                 type="button"
-                onClick={() => setActiveDivision('medica')}
+                onClick={() => handleSelectDivision('medica')}
                 className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   activeDivision === 'medica'
-                    ? 'bg-[#2C5E55] text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#0850FD] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-[#0850FD]'
                 }`}
               >
                 <Stethoscope className="w-3.5 h-3.5 shrink-0" />
@@ -332,11 +294,11 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setActiveDivision('comercial')}
+                onClick={() => handleSelectDivision('comercial')}
                 className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   activeDivision === 'comercial'
-                    ? 'bg-[#3D4E6D] text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#0D9088] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-[#0D9088]'
                 }`}
               >
                 <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
@@ -344,10 +306,10 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setActiveDivision('all')}
+                onClick={() => handleSelectDivision('all')}
                 className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   activeDivision === 'all'
-                    ? 'bg-[#1F2933] text-white shadow-2xs'
+                    ? 'bg-[#1A1A1E] text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -358,98 +320,39 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
           </div>
         </div>
 
-        {/* Second Row: Search Input, Region Pills & Zoom Controls */}
-        <div className="pt-2.5 border-t border-[#EAE5E1]/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-          {/* Search Input */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar colaborador por nombre..."
-              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#F8F4F2] border border-[#EAE5E1] rounded-xl sm:rounded-full text-[#1A1A1E] placeholder-slate-400 font-medium focus:outline-none focus:ring-2 focus:ring-[#2C5E55] focus:bg-white transition-all"
-            />
-            {searchQuery && (
+        {/* Second Row: Region Filter Pills */}
+        <div className="pt-2.5 border-t border-[#EAE5E1]/80 flex items-center justify-start gap-2 overflow-x-auto scrollbar-none">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs">
+            <span className="text-slate-400 text-[11px] font-extrabold uppercase tracking-wider shrink-0 mr-0.5">
+              Región:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedRegion('all')}
+              className={`px-3 py-1.5 rounded-xl sm:rounded-full font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
+                selectedRegion === 'all'
+                  ? 'bg-[#0850FD] text-white border-[#0850FD] shadow-2xs'
+                  : 'bg-[#F8F4F2] text-slate-700 border-[#EAE5E1] hover:bg-slate-200/60'
+              }`}
+            >
+              Todas
+            </button>
+            {availableRegions.map((reg) => (
               <button
+                key={reg}
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between sm:justify-end gap-2 overflow-x-auto scrollbar-none">
-            {/* Region Filter Buttons */}
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none text-xs">
-              <span className="text-slate-400 text-[11px] font-extrabold uppercase tracking-wider shrink-0 mr-0.5">
-                Región:
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedRegion('all')}
+                onClick={() => setSelectedRegion(reg)}
                 className={`px-3 py-1.5 rounded-xl sm:rounded-full font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
-                  selectedRegion === 'all'
-                    ? 'bg-[#1F2933] text-white border-[#1F2933] shadow-2xs'
+                  selectedRegion === reg
+                    ? activeDivision === 'comercial'
+                      ? 'bg-[#0D9088] text-white border-[#0A6E68] shadow-2xs'
+                      : 'bg-blue-100 text-[#0850FD] border-blue-300 shadow-2xs'
                     : 'bg-[#F8F4F2] text-slate-700 border-[#EAE5E1] hover:bg-slate-200/60'
                 }`}
               >
-                Todas
+                {reg}
               </button>
-              {availableRegions.map((reg) => (
-                <button
-                  key={reg}
-                  type="button"
-                  onClick={() => setSelectedRegion(reg)}
-                  className={`px-3 py-1.5 rounded-xl sm:rounded-full font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
-                    selectedRegion === reg
-                      ? 'bg-[#2C5E55] text-white border-[#2C5E55] shadow-2xs'
-                      : 'bg-[#F8F4F2] text-slate-700 border-[#EAE5E1] hover:bg-slate-200/60'
-                  }`}
-                >
-                  {reg}
-                </button>
-              ))}
-            </div>
-
-            {/* Zoom Controls */}
-            <div className="inline-flex items-center gap-1 bg-[#F8F4F2] px-2.5 py-1 rounded-xl sm:rounded-full border border-[#EAE5E1] shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  setZoom((z) => (z === 110 ? 100 : z === 100 ? 90 : 75))
-                }
-                className="p-1 text-slate-600 hover:text-slate-900 rounded cursor-pointer transition-colors"
-                title="Alejar"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <span className="text-[11px] font-mono font-bold text-slate-700 px-1 tabular-nums">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setZoom((z) => (z === 75 ? 90 : z === 90 ? 100 : 110))
-                }
-                className="p-1 text-slate-600 hover:text-slate-900 rounded cursor-pointer transition-colors"
-                title="Acercar"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-              {zoom !== 100 && (
-                <button
-                  type="button"
-                  onClick={() => setZoom(100)}
-                  className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer transition-colors"
-                  title="Restablecer zoom"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                </button>
-              )}
-            </div>
+            ))}
           </div>
         </div>
       </div>
@@ -458,17 +361,7 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
       <div
         className={`rounded-2xl sm:rounded-3xl border p-6 sm:p-10 overflow-x-auto shadow-inner min-h-[620px] transition-colors duration-200 ${palette.canvasBg}`}
       >
-        <div
-          className={`origin-top transition-transform duration-150 min-w-max mx-auto flex flex-col gap-14 pb-8 ${
-            zoom === 75
-              ? 'scale-75'
-              : zoom === 90
-              ? 'scale-90'
-              : zoom === 110
-              ? 'scale-110'
-              : 'scale-100'
-          }`}
-        >
+        <div className="origin-top transition-transform duration-150 min-w-max mx-auto flex flex-col gap-14 pb-8">
           {/* Branch 1: Promoción Médica */}
           {(activeDivision === 'medica' || activeDivision === 'all') &&
             renderOrgChartBranch(
