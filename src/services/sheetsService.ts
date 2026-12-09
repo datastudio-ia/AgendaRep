@@ -139,6 +139,135 @@ export const pruneLocalRepMutations = (options?: {
   }
 };
 
+const LOCAL_GD_MUTATIONS_KEY = 'calox_local_gd_mutations_v1';
+const LOCAL_CRED_MUTATIONS_KEY = 'calox_local_cred_mutations_v1';
+
+export interface LocalGdMutation {
+  gd: GerenteDistrito;
+  originalNombre?: string;
+  action: 'update' | 'create' | 'delete';
+  updatedAt: number;
+  syncedRemotely: boolean;
+}
+
+export interface LocalCredMutation {
+  cred: CredencialDrogueria;
+  action: 'update' | 'create' | 'delete';
+  updatedAt: number;
+  syncedRemotely: boolean;
+}
+
+export const getLocalGdMutations = (): Record<string, LocalGdMutation> => {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(LOCAL_GD_MUTATIONS_KEY);
+    return raw ? JSON.parse(raw) || {} : {};
+  } catch {
+    return {};
+  }
+};
+
+export const saveLocalGdMutation = (
+  gd: GerenteDistrito,
+  action: 'update' | 'create' | 'delete',
+  originalNombre?: string,
+  syncedRemotely: boolean = false
+): void => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = getLocalGdMutations();
+    const key = gd.id || gd.cedula?.replace(/\D/g, '') || gd.nombre?.trim().toUpperCase();
+    if (!key) return;
+    current[key] = {
+      gd,
+      originalNombre: originalNombre || gd.nombre,
+      action,
+      updatedAt: Date.now(),
+      syncedRemotely,
+    };
+    localStorage.setItem(LOCAL_GD_MUTATIONS_KEY, JSON.stringify(current));
+  } catch (e) {
+    console.warn('Error saving local gd mutation:', e);
+  }
+};
+
+export const pruneLocalGdMutations = (options?: { clearAllSynced?: boolean; maxSyncedAgeMs?: number }): void => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = getLocalGdMutations();
+    const now = Date.now();
+    const maxAge = options?.maxSyncedAgeMs ?? 90_000;
+    let changed = false;
+    for (const [key, mut] of Object.entries(current)) {
+      if (mut.syncedRemotely && (options?.clearAllSynced || now - (mut.updatedAt || 0) > maxAge)) {
+        delete current[key];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(LOCAL_GD_MUTATIONS_KEY, JSON.stringify(current));
+  } catch {}
+};
+
+export const getLocalCredMutations = (): Record<string, LocalCredMutation> => {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(LOCAL_CRED_MUTATIONS_KEY);
+    return raw ? JSON.parse(raw) || {} : {};
+  } catch {
+    return {};
+  }
+};
+
+export const saveLocalCredMutation = (
+  cred: CredencialDrogueria,
+  action: 'update' | 'create' | 'delete',
+  syncedRemotely: boolean = false
+): void => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = getLocalCredMutations();
+    const key =
+      cred.id ||
+      `${(cred.drogueria || '').trim().toUpperCase()}__${(cred.usuario || cred.representante || '').trim().toUpperCase()}`;
+    if (!key) return;
+    current[key] = {
+      cred,
+      action,
+      updatedAt: Date.now(),
+      syncedRemotely,
+    };
+    localStorage.setItem(LOCAL_CRED_MUTATIONS_KEY, JSON.stringify(current));
+  } catch (e) {
+    console.warn('Error saving local cred mutation:', e);
+  }
+};
+
+export const pruneLocalCredMutations = (options?: { clearAllSynced?: boolean; maxSyncedAgeMs?: number }): void => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = getLocalCredMutations();
+    const now = Date.now();
+    const maxAge = options?.maxSyncedAgeMs ?? 90_000;
+    let changed = false;
+    for (const [key, mut] of Object.entries(current)) {
+      if (mut.syncedRemotely && (options?.clearAllSynced || now - (mut.updatedAt || 0) > maxAge)) {
+        delete current[key];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(LOCAL_CRED_MUTATIONS_KEY, JSON.stringify(current));
+  } catch {}
+};
+
+export const clearLocalMutationsForCategory = (category: 'reps' | 'gds' | 'creds'): void => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (category === 'reps') localStorage.removeItem(LOCAL_REP_MUTATIONS_KEY);
+    if (category === 'gds') localStorage.removeItem(LOCAL_GD_MUTATIONS_KEY);
+    if (category === 'creds') localStorage.removeItem(LOCAL_CRED_MUTATIONS_KEY);
+  } catch {}
+};
+
 export const getLinkedSpreadsheetInfo = (): LinkedSpreadsheetInfo | null => {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -1150,8 +1279,15 @@ export async function pullGdsFromSpreadsheet(
   localGds: GerenteDistrito[],
   tabName: string = 'Gerentes de Distrito'
 ): Promise<GerenteDistrito[] | null> {
-  const { rows } = await fetchSheetTabRows(spreadsheetId, tabName);
+  const { rows, source } = await fetchSheetTabRows(spreadsheetId, tabName);
   if (rows.length < 2) return null;
+
+  const isStronglyConsistent = source === 'apps_script' || source === 'sheets_api_v4';
+  if (isStronglyConsistent) {
+    pruneLocalGdMutations({ clearAllSynced: true });
+  } else {
+    pruneLocalGdMutations({ maxSyncedAgeMs: 90_000 });
+  }
 
   const headers = rows[0];
   const normalizedHeaders = headers.map((h) =>
@@ -1181,6 +1317,11 @@ export async function pullGdsFromSpreadsheet(
   const idxFecha = findIdx((h) => h.includes('fecha') || h.includes('ingreso'));
   const idxStatus = findIdx((h) => h.includes('estatus') || h.includes('status'));
 
+  const gdMutations = Object.values(getLocalGdMutations()).filter(
+    (m) => !(isStronglyConsistent && m.syncedRemotely)
+  );
+  const matchedMutIds = new Set<string>();
+
   const freshGds: GerenteDistrito[] = [];
   rows.slice(1).forEach((row, rowIdx) => {
     const get = (idx: number) => (idx >= 0 && row[idx] !== undefined ? String(row[idx]).trim() : '');
@@ -1190,6 +1331,23 @@ export async function pullGdsFromSpreadsheet(
 
     const cleanCed = cedula.replace(/\D/g, '');
     const cleanNom = nombre.toUpperCase();
+
+    const mut = gdMutations.find((m) => {
+      const mCed = (m.gd.cedula || '').replace(/\D/g, '');
+      const mNom = (m.gd.nombre || '').trim().toUpperCase();
+      const mOrig = (m.originalNombre || '').trim().toUpperCase();
+      return (
+        (cleanCed && mCed && cleanCed === mCed) ||
+        (cleanNom && (cleanNom === mNom || cleanNom === mOrig))
+      );
+    });
+    if (mut) {
+      matchedMutIds.add(mut.gd.id);
+      if (mut.action === 'delete') return;
+      freshGds.push(mut.gd);
+      return;
+    }
+
     const existing = localGds.find(
       (g) =>
         (cleanCed && g.cedula?.replace(/\D/g, '') === cleanCed) ||
@@ -1213,6 +1371,12 @@ export async function pullGdsFromSpreadsheet(
     });
   });
 
+  gdMutations.forEach((m) => {
+    if (m.action === 'create' && !matchedMutIds.has(m.gd.id)) {
+      freshGds.push(m.gd);
+    }
+  });
+
   return freshGds.length > 0 ? freshGds : null;
 }
 
@@ -1224,8 +1388,15 @@ export async function pullCredencialesFromSpreadsheet(
   localCreds: CredencialDrogueria[],
   tabName: string = 'Credenciales Droguerías'
 ): Promise<CredencialDrogueria[] | null> {
-  const { rows } = await fetchSheetTabRows(spreadsheetId, tabName);
+  const { rows, source } = await fetchSheetTabRows(spreadsheetId, tabName);
   if (rows.length < 2) return null;
+
+  const isStronglyConsistent = source === 'apps_script' || source === 'sheets_api_v4';
+  if (isStronglyConsistent) {
+    pruneLocalCredMutations({ clearAllSynced: true });
+  } else {
+    pruneLocalCredMutations({ maxSyncedAgeMs: 90_000 });
+  }
 
   const headers = rows[0];
   const normalizedHeaders = headers.map((h) =>
@@ -1252,6 +1423,11 @@ export async function pullCredencialesFromSpreadsheet(
   const idxPortal = findIdx((h) => h.includes('portal') || h.includes('url') || h.includes('link'));
   const idxStatus = findIdx((h) => h.includes('estatus') || h.includes('status'));
 
+  const credMutations = Object.values(getLocalCredMutations()).filter(
+    (m) => !(isStronglyConsistent && m.syncedRemotely)
+  );
+  const matchedMutIds = new Set<string>();
+
   const freshCreds: CredencialDrogueria[] = [];
   rows.slice(1).forEach((row, rowIdx) => {
     const get = (idx: number) => (idx >= 0 && row[idx] !== undefined ? String(row[idx]).trim() : '');
@@ -1267,6 +1443,19 @@ export async function pullCredencialesFromSpreadsheet(
           (representante && c.representante?.trim().toUpperCase() === representante.toUpperCase()))
     );
 
+    const mut = credMutations.find((m) => {
+      const sameDrog = (m.cred.drogueria || '').trim().toUpperCase() === drogueria.toUpperCase();
+      const sameUser = usuario && (m.cred.usuario || '').trim().toUpperCase() === usuario.toUpperCase();
+      const sameRep = representante && (m.cred.representante || '').trim().toUpperCase() === representante.toUpperCase();
+      return (existing && m.cred.id === existing.id) || (sameDrog && (sameUser || sameRep));
+    });
+    if (mut) {
+      matchedMutIds.add(mut.cred.id);
+      if (mut.action === 'delete') return;
+      freshCreds.push(mut.cred);
+      return;
+    }
+
     freshCreds.push({
       id: existing?.id || `cred-${drogueria.replace(/\W+/g, '')}-${usuario || rowIdx}`.toLowerCase(),
       drogueria: drogueria || existing?.drogueria || '',
@@ -1280,6 +1469,12 @@ export async function pullCredencialesFromSpreadsheet(
       portalUrl: get(idxPortal) || existing?.portalUrl || '',
       estatus: get(idxStatus) || existing?.estatus || 'Activo',
     });
+  });
+
+  credMutations.forEach((m) => {
+    if (m.action === 'create' && !matchedMutIds.has(m.cred.id)) {
+      freshCreds.push(m.cred);
+    }
   });
 
   return freshCreds.length > 0 ? freshCreds : null;

@@ -62,6 +62,11 @@ interface GoogleSheetsSyncProps {
   isPullSyncing: boolean;
   syncStats?: { added: number; updated: number; unchanged: number; totalRemote: number } | null;
   syncError?: string | null;
+  onImportDataBundle?: (bundle: {
+    reps?: Representante[];
+    gds?: GerenteDistrito[];
+    credenciales?: CredencialDrogueria[];
+  }) => void;
 }
 
 export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
@@ -83,6 +88,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   isPullSyncing,
   syncStats,
   syncError,
+  onImportDataBundle,
 }) => {
   const [sheetTitle, setSheetTitle] = useState(CANONICAL_DATABASE_TITLE);
   const [isExporting, setIsExporting] = useState(false);
@@ -1500,6 +1506,93 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
               </p>
             </div>
           )}
+        </div>
+
+        {/* Option D: Exportar / Importar JSON para publicar directamente en Vercel o respaldar */}
+        <div className="mt-4 bg-[#F8F4F2] p-5 rounded-2xl border border-[#EAE5E1] space-y-3">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-bold text-[#1A1A1E]">
+              <Download className="w-4 h-4 text-theme-primary" />
+              <span>Exportar Datos JSON para Vercel / Respaldo entre Dispositivos</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5 font-medium">
+              Si no utilizas Google Apps Script ni base de datos en la nube, descarga estos archivos JSON actualizados para reemplazarlos en <code className="font-mono text-slate-700">src/data/</code> antes de publicar en Vercel, o impórtalos directamente en otro navegador.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { label: 'representantes.json', filename: 'representantes.json', data: reps },
+              { label: 'gerentes.json', filename: 'gerentes.json', data: gds },
+              { label: 'credencialesDroguerias.json', filename: 'credencialesDroguerias.json', data: credenciales },
+              {
+                label: 'Respaldo Completo (.json)',
+                filename: 'respaldo_agenda_calox.json',
+                data: { reps, gds, credenciales, exportedAt: new Date().toISOString() },
+              },
+            ].map((item) => (
+              <button
+                key={item.filename}
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify(item.data, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = item.filename;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-[#EAE5E1] rounded-full transition-all cursor-pointer shadow-2xs"
+              >
+                <Download className="w-3.5 h-3.5 text-theme-primary" />
+                <span>{item.label}</span>
+              </button>
+            ))}
+
+            {onImportDataBundle && (
+              <label className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-theme-primary hover:bg-theme-primary-hover rounded-full transition-all cursor-pointer shadow-2xs">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Importar Respaldo JSON</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                      try {
+                        const parsed = JSON.parse(String(ev.target?.result || ''));
+                        if (Array.isArray(parsed)) {
+                          if (parsed.length > 0 && 'drogueria' in parsed[0]) {
+                            onImportDataBundle({ credenciales: parsed });
+                          } else if (parsed.length > 0 && 'cargo' in parsed[0] && 'supervisor' in parsed[0]) {
+                            onImportDataBundle({ gds: parsed });
+                          } else {
+                            onImportDataBundle({ reps: parsed });
+                          }
+                        } else if (parsed && typeof parsed === 'object') {
+                          onImportDataBundle({
+                            reps: parsed.reps,
+                            gds: parsed.gds,
+                            credenciales: parsed.credenciales,
+                          });
+                        }
+                      } catch {
+                        setLinkError('El archivo JSON seleccionado no tiene un formato válido.');
+                      }
+                    };
+                    reader.readAsText(file, 'utf-8');
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+          </div>
         </div>
       </div>
 

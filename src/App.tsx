@@ -57,6 +57,9 @@ import {
   fetchGenericSpreadsheet,
   getGoogleSheetsScriptUrl,
   saveLocalRepMutation,
+  saveLocalGdMutation,
+  saveLocalCredMutation,
+  clearLocalMutationsForCategory,
   CANONICAL_DATABASE_TITLE,
 } from './services/sheetsService';
 import { exportToCsvFile } from './utils/phoneUtils';
@@ -159,8 +162,28 @@ export const sortRepsAlphabetically = (reps: Representante[]): Representante[] =
 
 const STORAGE_REPS_KEY = 'calox_reps_data_v2';
 const STORAGE_GDS_KEY = 'calox_gds_data_v2';
+const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';
 const STORAGE_VERSION_KEY = 'calox_data_version';
-const CURRENT_DATA_VERSION = 'v5_2026_unit_names_spaced';
+const STORAGE_REPS_HASH_KEY = 'calox_reps_bundle_hash_v1';
+const STORAGE_GDS_HASH_KEY = 'calox_gds_bundle_hash_v1';
+const STORAGE_CREDS_HASH_KEY = 'calox_creds_bundle_hash_v1';
+
+// Deterministic FNV-1a fingerprint so any update to src/data/*.json deployed to Vercel
+// automatically invalidates stale browser localStorage caches for all visitors.
+const computeBundleFingerprint = (data: unknown): string => {
+  const str = JSON.stringify(data) || '';
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `h_${(hash >>> 0).toString(36)}_${str.length}`;
+};
+
+const BUNDLE_REPS_HASH = computeBundleFingerprint(rawReps);
+const BUNDLE_GDS_HASH = computeBundleFingerprint(rawGds);
+const BUNDLE_CREDS_HASH = computeBundleFingerprint(rawCredenciales);
+const CURRENT_DATA_VERSION = `${BUNDLE_REPS_HASH}_${BUNDLE_GDS_HASH}_${BUNDLE_CREDS_HASH}`;
 
 const normalizeRepUnits = (reps: Representante[]): Representante[] => {
   return reps.map((r) => ({
@@ -172,8 +195,8 @@ const normalizeRepUnits = (reps: Representante[]): Representante[] => {
 export default function App() {
   const [repsData, setRepsData] = useState<Representante[]>(() => {
     try {
-      const savedVersion = localStorage.getItem(STORAGE_VERSION_KEY);
-      if (savedVersion === CURRENT_DATA_VERSION) {
+      const savedHash = localStorage.getItem(STORAGE_REPS_HASH_KEY);
+      if (savedHash === BUNDLE_REPS_HASH) {
         const saved = localStorage.getItem(STORAGE_REPS_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
@@ -183,6 +206,9 @@ export default function App() {
             return sortRepsAlphabetically(normalized);
           }
         }
+      } else {
+        // Bundled representantes.json changed on deploy: clear stale local mutations
+        clearLocalMutationsForCategory('reps');
       }
     } catch (e) {
       console.error('Error loading reps from localStorage:', e);
@@ -190,6 +216,7 @@ export default function App() {
     const initial = sortRepsAlphabetically(normalizeRepUnits(rawReps as Representante[]));
     try {
       localStorage.setItem(STORAGE_VERSION_KEY, CURRENT_DATA_VERSION);
+      localStorage.setItem(STORAGE_REPS_HASH_KEY, BUNDLE_REPS_HASH);
       localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(initial));
     } catch (e) {
       console.error('Error saving initial reps to localStorage:', e);
@@ -200,41 +227,63 @@ export default function App() {
   const [gdsData, setGdsData] = useState<GerenteDistrito[]>(() => {
     const rawList = rawGds as GerenteDistrito[];
     try {
-      const saved = localStorage.getItem(STORAGE_GDS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((item) => {
-            const rawMatch = rawList.find((r) => r.id === item.id || r.nombre === item.nombre);
-            return {
-              ...item,
-              ciudad: item.ciudad || rawMatch?.ciudad || '',
-              estado: item.estado || rawMatch?.estado || '',
-            };
-          });
+      const savedHash = localStorage.getItem(STORAGE_GDS_HASH_KEY);
+      if (savedHash === BUNDLE_GDS_HASH) {
+        const saved = localStorage.getItem(STORAGE_GDS_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.map((item) => {
+              const rawMatch = rawList.find((r) => r.id === item.id || r.nombre === item.nombre);
+              return {
+                ...item,
+                ciudad: item.ciudad || rawMatch?.ciudad || '',
+                estado: item.estado || rawMatch?.estado || '',
+              };
+            });
+          }
         }
+      } else {
+        clearLocalMutationsForCategory('gds');
       }
     } catch (e) {
       console.error('Error loading gds from localStorage:', e);
+    }
+    try {
+      localStorage.setItem(STORAGE_GDS_HASH_KEY, BUNDLE_GDS_HASH);
+      localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(rawList));
+    } catch (e) {
+      console.error('Error saving initial gds to localStorage:', e);
     }
     return rawList;
   });
 
   // Credenciales Droguerías state
-  const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';
   const [credencialesData, setCredencialesData] = useState<CredencialDrogueria[]>(() => {
+    const rawList = rawCredenciales as CredencialDrogueria[];
     try {
-      const saved = localStorage.getItem(STORAGE_CREDENCIALES_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+      const savedHash = localStorage.getItem(STORAGE_CREDS_HASH_KEY);
+      if (savedHash === BUNDLE_CREDS_HASH) {
+        const saved = localStorage.getItem(STORAGE_CREDENCIALES_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+          }
         }
+      } else {
+        clearLocalMutationsForCategory('creds');
       }
     } catch (e) {
       console.error('Error loading credenciales from localStorage:', e);
     }
-    return rawCredenciales as CredencialDrogueria[];
+    try {
+      localStorage.setItem(STORAGE_CREDS_HASH_KEY, BUNDLE_CREDS_HASH);
+      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(rawList));
+    } catch (e) {
+      console.error('Error saving initial credenciales to localStorage:', e);
+    }
+    return rawList;
   });
 
   // Always-fresh refs to prevent stale closures in async Google Sheets handlers
@@ -449,10 +498,12 @@ export default function App() {
 
     const activeSheet = await getActiveSpreadsheet();
     const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+    const credAction: 'create' | 'update' = index >= 0 ? 'update' : 'create';
     if (canWriteRemotely) {
       const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
         const credRes = await syncCredencialToSpreadsheet(targetId, savedCred);
+        saveLocalCredMutation(savedCred, credAction, true);
         await fetchData(activeSheet || undefined);
         setSyncToast({
           type: 'success',
@@ -464,6 +515,7 @@ export default function App() {
         return;
       } catch (err: any) {
         console.error('Error auto-syncing credencial to Google Sheets:', err);
+        saveLocalCredMutation(savedCred, credAction, false);
         setSyncToast({
           type: 'error',
           message: `Credencial guardada localmente. Error en Google Sheets: ${err.message}`,
@@ -472,9 +524,10 @@ export default function App() {
       }
     }
 
+    saveLocalCredMutation(savedCred, credAction, false);
     setSyncToast({
       type: 'info',
-      message: `Credencial de "${savedCred.representante}" guardada solo en este navegador. Configura Google Apps Script o inicia sesión con Google para persistir en Vercel.`,
+      message: `Credencial de "${savedCred.representante}" guardada solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en la pestaña "Google Sheets" para publicarlo en Vercel.`,
     });
   };
 
@@ -494,6 +547,7 @@ export default function App() {
           credToDelete.cedula,
           credToDelete.representante
         );
+        saveLocalCredMutation(credToDelete, 'delete', true);
         const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
         credencialesDataRef.current = updated;
         setCredencialesData(updated);
@@ -518,6 +572,9 @@ export default function App() {
       }
     }
 
+    if (credToDelete) {
+      saveLocalCredMutation(credToDelete, 'delete', false);
+    }
     const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
     credencialesDataRef.current = updated;
     setCredencialesData(updated);
@@ -529,7 +586,7 @@ export default function App() {
 
     setSyncToast({
       type: 'info',
-      message: 'Credencial eliminada solo en este navegador. Configura Google Apps Script o inicia sesión con Google para reflejarlo en Vercel.',
+      message: 'Credencial eliminada solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en "Google Sheets" para publicarlo en Vercel.',
     });
   };
 
@@ -560,6 +617,7 @@ export default function App() {
         const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
         try {
           await syncCredencialToSpreadsheet(targetId, credObj);
+          saveLocalCredMutation(credObj, 'update', true);
           setSyncToast({
             type: credObj.estatus === 'Activo' ? 'success' : 'info',
             message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (sincronizado en Google Sheets).`,
@@ -567,6 +625,7 @@ export default function App() {
           return;
         } catch (e: any) {
           console.error('Error auto-syncing credencial status to Google Sheets:', e);
+          saveLocalCredMutation(credObj, 'update', false);
           setSyncToast({
             type: 'error',
             message: `Error al actualizar estatus en Google Sheets: ${e.message}`,
@@ -574,9 +633,10 @@ export default function App() {
           return;
         }
       }
+      saveLocalCredMutation(credObj, 'update', false);
       setSyncToast({
         type: credObj.estatus === 'Activo' ? 'success' : 'info',
-        message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (solo local).`,
+        message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (solo en este navegador).`,
       });
     }
   };
@@ -607,6 +667,7 @@ export default function App() {
       try {
         for (const cred of affectedCreds) {
           await syncCredencialToSpreadsheet(targetId, cred);
+          saveLocalCredMutation(cred, 'update', true);
         }
         setSyncToast({
           type: 'success',
@@ -615,6 +676,7 @@ export default function App() {
         return;
       } catch (e: any) {
         console.error('Error batch syncing credenciales to Google Sheets:', e);
+        affectedCreds.forEach((cred) => saveLocalCredMutation(cred, 'update', false));
         setSyncToast({
           type: 'error',
           message: `Error al sincronizar lote en Google Sheets: ${e.message}`,
@@ -623,9 +685,10 @@ export default function App() {
       }
     }
 
+    affectedCreds.forEach((cred) => saveLocalCredMutation(cred, 'update', false));
     setSyncToast({
       type: 'info',
-      message: `${credIds.length} usuarios marcados como ${newStatus} (solo local).`,
+      message: `${credIds.length} usuarios marcados como ${newStatus} (solo en este navegador).`,
     });
   };
 
@@ -1128,10 +1191,12 @@ export default function App() {
 
     const activeSheet = await getActiveSpreadsheet();
     const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+    const gdAction: 'create' | 'update' = exists ? 'update' : 'create';
     if (canWriteRemotely) {
       const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
         const gdRes = await syncGdToSpreadsheet(targetId, updatedGd, undefined, originalName);
+        saveLocalGdMutation(updatedGd, gdAction, originalName, true);
         if (updatedRepsCount > 0) {
           await Promise.allSettled(
             updatedRepsList
@@ -1150,6 +1215,7 @@ export default function App() {
         return;
       } catch (e: any) {
         console.error('Error syncing GD to Google Sheets:', e);
+        saveLocalGdMutation(updatedGd, gdAction, originalName, false);
         setSyncToast({
           type: 'error',
           message: `Líder guardado localmente. Error en Google Sheets: ${e.message}`,
@@ -1158,9 +1224,10 @@ export default function App() {
       }
     }
 
+    saveLocalGdMutation(updatedGd, gdAction, originalName, false);
     setSyncToast({
       type: 'info',
-      message: `Líder "${updatedGd.nombre}" guardado solo en este navegador. Configura Google Apps Script o inicia sesión con Google para persistir en Vercel.`,
+      message: `Líder "${updatedGd.nombre}" guardado solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en "Google Sheets" para publicarlo en Vercel.`,
     });
   };
 
@@ -1173,6 +1240,7 @@ export default function App() {
       const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
         await deleteGdFromSpreadsheet(targetId, gdId, gdToDelete.cedula, gdToDelete.nombre);
+        saveLocalGdMutation(gdToDelete, 'delete', gdToDelete.nombre, true);
         const updated = gdsDataRef.current.filter((g) => g.id !== gdId);
         gdsDataRef.current = updated;
         setGdsData(updated);
@@ -1203,6 +1271,9 @@ export default function App() {
       }
     }
 
+    if (gdToDelete) {
+      saveLocalGdMutation(gdToDelete, 'delete', gdToDelete.nombre, false);
+    }
     const updated = gdsDataRef.current.filter((g) => g.id !== gdId);
     gdsDataRef.current = updated;
     setGdsData(updated);
@@ -1220,7 +1291,7 @@ export default function App() {
 
     setSyncToast({
       type: 'info',
-      message: 'Líder eliminado solo en este navegador. Configura Google Apps Script o inicia sesión con Google para sincronizar en Vercel.',
+      message: 'Líder eliminado solo en este navegador. Configura Google Apps Script o exporta el respaldo JSON en "Google Sheets" para publicarlo en Vercel.',
     });
   };
 
@@ -1243,6 +1314,7 @@ export default function App() {
       const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
         await syncGdToSpreadsheet(targetId, updatedGd);
+        saveLocalGdMutation(updatedGd, 'update', gd.nombre, true);
         await cargarRepresentantes(activeSheet || undefined);
         setSyncToast({
           type: newStatus === 'ACTIVO' ? 'success' : 'info',
@@ -1251,6 +1323,7 @@ export default function App() {
         return;
       } catch (e: any) {
         console.error('Error syncing GD status to Google Sheets:', e);
+        saveLocalGdMutation(updatedGd, 'update', gd.nombre, false);
         setSyncToast({
           type: 'error',
           message: `Error al sincronizar estatus del líder: ${e.message}`,
@@ -1259,18 +1332,67 @@ export default function App() {
       }
     }
 
+    saveLocalGdMutation(updatedGd, 'update', gd.nombre, false);
     setSyncToast({
       type: newStatus === 'ACTIVO' ? 'success' : 'info',
-      message: `Líder "${gd.nombre}" marcado como ${newStatus} (solo local).`,
+      message: `Líder "${gd.nombre}" marcado como ${newStatus} (solo en este navegador).`,
     });
+  };
+
+  const handleImportDataBundle = (bundle: {
+    reps?: Representante[];
+    gds?: GerenteDistrito[];
+    credenciales?: CredencialDrogueria[];
+  }) => {
+    const importedParts: string[] = [];
+    if (Array.isArray(bundle.reps) && bundle.reps.length > 0) {
+      const normalized = sortRepsAlphabetically(normalizeRepUnits(bundle.reps));
+      repsDataRef.current = normalized;
+      setRepsData(normalized);
+      try {
+        localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(normalized));
+        localStorage.setItem(STORAGE_REPS_HASH_KEY, BUNDLE_REPS_HASH);
+        clearLocalMutationsForCategory('reps');
+      } catch {}
+      importedParts.push(`${normalized.length} representantes`);
+    }
+    if (Array.isArray(bundle.gds) && bundle.gds.length > 0) {
+      gdsDataRef.current = bundle.gds;
+      setGdsData(bundle.gds);
+      try {
+        localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(bundle.gds));
+        localStorage.setItem(STORAGE_GDS_HASH_KEY, BUNDLE_GDS_HASH);
+        clearLocalMutationsForCategory('gds');
+      } catch {}
+      importedParts.push(`${bundle.gds.length} líderes`);
+    }
+    if (Array.isArray(bundle.credenciales) && bundle.credenciales.length > 0) {
+      credencialesDataRef.current = bundle.credenciales;
+      setCredencialesData(bundle.credenciales);
+      try {
+        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(bundle.credenciales));
+        localStorage.setItem(STORAGE_CREDS_HASH_KEY, BUNDLE_CREDS_HASH);
+        clearLocalMutationsForCategory('creds');
+      } catch {}
+      importedParts.push(`${bundle.credenciales.length} credenciales`);
+    }
+    if (importedParts.length > 0) {
+      setSyncToast({
+        type: 'success',
+        message: `Respaldo importado con éxito: ${importedParts.join(', ')}.`,
+      });
+    }
   };
 
   const handleResetRepsData = () => {
     const resetSorted = sortRepsAlphabetically(normalizeRepUnits(rawReps as Representante[]));
+    repsDataRef.current = resetSorted;
     setRepsData(resetSorted);
     try {
       localStorage.setItem(STORAGE_VERSION_KEY, CURRENT_DATA_VERSION);
+      localStorage.setItem(STORAGE_REPS_HASH_KEY, BUNDLE_REPS_HASH);
       localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(resetSorted));
+      clearLocalMutationsForCategory('reps');
     } catch (e) {
       console.error('Error removing from localStorage:', e);
     }
@@ -2107,6 +2229,7 @@ export default function App() {
             isPullSyncing={isPullSyncing}
             syncStats={syncStats}
             syncError={syncError}
+            onImportDataBundle={handleImportDataBundle}
           />
         )}
 

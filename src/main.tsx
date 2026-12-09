@@ -17,5 +17,14 @@ const updateSW = registerSW({
   },
 });
 
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let hasReloadedForNewSW = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hasReloadedForNewSW) return;
+    hasReloadedForNewSW = true;
+    window.location.reload();
+  });
+}
+
 createRoot(document.getElementById('root')!).render(<App />);
 

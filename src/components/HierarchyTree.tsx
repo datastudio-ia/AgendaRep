@@ -16,17 +16,17 @@ interface HierarchyTreeProps {
 
 const INTERFACE_LIGHT_PALETTE = {
   canvasBg: 'bg-gradient-to-b from-[#F0F7FF] via-[#F5F9FF] to-[#EAF3FF] border-blue-200/80',
-  connectorColor: 'bg-blue-300/90',
+  connectorColor: 'bg-[#0342D4]/45',
   leaderMedicaNode:
-    'bg-gradient-to-r from-[#DBEAFE] to-[#BFDBFE] text-[#1E3A8A] border-2 border-[#60A5FA] shadow-xs',
+    'bg-[#0342D4] text-white border-2 border-[#0232A3] shadow-xs',
   leaderComercialNode:
     'bg-[#0D9088] text-white border-2 border-[#0A6E68] shadow-xs',
   blueTeam: {
     managerNode:
-      'bg-[#93C5FD] hover:bg-[#60A5FA] text-[#0F172A] border border-[#3B82F6] shadow-xs',
+      'bg-[#0342D4] hover:bg-[#0236B0] text-white border border-[#0232A3] shadow-xs',
     repNode:
       'bg-[#DBEAFE] hover:bg-[#BFDBFE] text-[#1E3A8A] border border-[#93C5FD] shadow-2xs',
-    teamConnector: 'bg-[#60A5FA]',
+    teamConnector: 'bg-[#0342D4]',
   },
   greenTeam: {
     managerNode:
@@ -153,22 +153,22 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
       branchType === 'medica' ? palette.leaderMedicaNode : palette.leaderComercialNode;
 
     return (
-      <div className="flex flex-col items-center w-full">
+      <div className="flex flex-col items-center w-full max-w-full">
         {/* National Division Leader Pill Node */}
         <div
-          className={`px-8 py-3.5 rounded-full min-w-[220px] max-w-[290px] text-center ${leaderNodeClass}`}
+          className={`px-4 py-2 sm:px-8 sm:py-3.5 rounded-full min-w-[140px] sm:min-w-[220px] max-w-[240px] sm:max-w-[290px] text-center ${leaderNodeClass}`}
         >
-          <span className="text-xs sm:text-sm font-extrabold tracking-tight block leading-snug">
+          <span className="text-[11px] sm:text-sm font-extrabold tracking-tight block leading-snug">
             {secondLeaderName}
           </span>
         </div>
 
         {/* Vertical Stem from Leader down to Horizontal Branching Bar */}
-        {managers.length > 0 && <div className={`w-0.5 h-7 ${palette.connectorColor}`} />}
+        {managers.length > 0 && <div className={`w-0.5 h-3.5 sm:h-7 ${palette.connectorColor}`} />}
 
         {/* Manager Columns + Subordinate Vertical Chains (alternating Blue and Green by team) */}
         {managers.length > 0 ? (
-          <div className="flex items-start justify-center w-full">
+          <div className="flex items-start justify-center w-full max-w-full">
             {managers.map((gd, colIdx) => {
               const teamReps = managerToReps[gd.nombre.trim()] || [];
 
@@ -184,7 +184,7 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
               return (
                 <div
                   key={gd.id}
-                  className="flex flex-col items-center relative px-2 sm:px-2.5 flex-1 min-w-[175px] max-w-[225px]"
+                  className="flex flex-col items-center relative px-[2px] sm:px-1.5 lg:px-2.5 flex-1 min-w-0 max-w-[225px]"
                 >
                   {/* Horizontal connector line across columns */}
                   {!isSingle && (
@@ -203,18 +203,18 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                   )}
 
                   {/* Vertical drop stem into Manager Box */}
-                  <div className={`w-0.5 h-6 ${teamTheme.teamConnector}`} />
+                  <div className={`w-0.5 h-3 sm:h-6 ${teamTheme.teamConnector}`} />
 
                   {/* Manager / Coordinator Rectangular Node (Name Only) */}
                   <button
                     type="button"
                     onClick={() => onSelectGd(gd)}
-                    className={`w-full min-h-[58px] px-3.5 py-3 rounded-xl flex items-center justify-center text-center transition-all cursor-pointer ${teamTheme.managerNode} ${
+                    className={`w-full min-h-[34px] sm:min-h-[54px] lg:min-h-[58px] px-1 py-1.5 sm:px-2.5 sm:py-2.5 lg:px-3.5 lg:py-3 rounded-md sm:rounded-xl flex items-center justify-center text-center transition-all cursor-pointer ${teamTheme.managerNode} ${
                       !gdActive ? 'opacity-75' : ''
                     }`}
                     title={`Ver ficha de ${gd.nombre}`}
                   >
-                    <span className="text-xs font-extrabold tracking-tight leading-snug break-words">
+                    <span className="text-[7.5px] xs:text-[8.5px] sm:text-[11px] lg:text-xs font-extrabold tracking-tight leading-[1.15] sm:leading-snug break-words w-full">
                       {gd.nombre}
                     </span>
                   </button>
@@ -226,18 +226,18 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                     return (
                       <React.Fragment key={rep.id}>
                         {/* Vertical connector line between boxes */}
-                        <div className={`w-0.5 h-4 ${teamTheme.teamConnector}`} />
+                        <div className={`w-0.5 h-2 sm:h-4 ${teamTheme.teamConnector}`} />
 
                         {/* Collaborator Rectangular Node (Name Only) */}
                         <button
                           type="button"
                           onClick={() => onSelectRep(rep)}
-                          className={`w-full min-h-[52px] px-3 py-2.5 rounded-xl flex items-center justify-center text-center transition-all cursor-pointer ${teamTheme.repNode} ${
+                          className={`w-full min-h-[30px] sm:min-h-[48px] lg:min-h-[52px] px-1 py-1 sm:px-2 sm:py-2 lg:px-3 lg:py-2.5 rounded-md sm:rounded-xl flex items-center justify-center text-center transition-all cursor-pointer ${teamTheme.repNode} ${
                             !repActive ? 'opacity-60' : ''
                           }`}
                           title={`Ver ficha de ${rep.nombre}`}
                         >
-                          <span className="text-xs font-semibold leading-snug break-words">
+                          <span className="text-[7px] xs:text-[8px] sm:text-[11px] lg:text-xs font-semibold leading-[1.12] sm:leading-snug break-words w-full">
                             {rep.nombre}
                           </span>
                         </button>
@@ -258,7 +258,7 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-5 w-full max-w-full overflow-x-hidden animate-in fade-in duration-200">
+    <div className="flex flex-col gap-3 sm:gap-5 w-full max-w-full overflow-x-hidden animate-in fade-in duration-200">
       {/* Header & Filter Card */}
       <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-5 border border-[#EAE5E1] shadow-2xs flex flex-col gap-3.5 w-full">
         {/* Top Row: Title + Division Selector */}
@@ -285,8 +285,8 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                 onClick={() => handleSelectDivision('medica')}
                 className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   activeDivision === 'medica'
-                    ? 'bg-[#0850FD] text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-[#0850FD]'
+                    ? 'bg-[#0342D4] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-[#0342D4]'
                 }`}
               >
                 <Stethoscope className="w-3.5 h-3.5 shrink-0" />
@@ -331,7 +331,7 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
               onClick={() => setSelectedRegion('all')}
               className={`px-3 py-1.5 rounded-xl sm:rounded-full font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap border ${
                 selectedRegion === 'all'
-                  ? 'bg-[#0850FD] text-white border-[#0850FD] shadow-2xs'
+                  ? 'bg-[#0342D4] text-white border-[#0342D4] shadow-2xs'
                   : 'bg-[#F8F4F2] text-slate-700 border-[#EAE5E1] hover:bg-slate-200/60'
               }`}
             >
@@ -346,7 +346,7 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
                   selectedRegion === reg
                     ? activeDivision === 'comercial'
                       ? 'bg-[#0D9088] text-white border-[#0A6E68] shadow-2xs'
-                      : 'bg-blue-100 text-[#0850FD] border-blue-300 shadow-2xs'
+                      : 'bg-blue-100 text-[#0342D4] border-blue-300 shadow-2xs'
                     : 'bg-[#F8F4F2] text-slate-700 border-[#EAE5E1] hover:bg-slate-200/60'
                 }`}
               >
@@ -359,9 +359,9 @@ export const HierarchyTree: React.FC<HierarchyTreeProps> = ({
 
       {/* Soft Blue Organigrama Canvas (Fondo Azul Tenue) */}
       <div
-        className={`rounded-2xl sm:rounded-3xl border p-6 sm:p-10 overflow-x-auto shadow-inner min-h-[620px] transition-colors duration-200 ${palette.canvasBg}`}
+        className={`rounded-2xl sm:rounded-3xl border p-2 sm:p-6 lg:p-10 overflow-x-hidden shadow-inner min-h-[420px] sm:min-h-[620px] transition-colors duration-200 ${palette.canvasBg}`}
       >
-        <div className="origin-top transition-transform duration-150 min-w-max mx-auto flex flex-col gap-14 pb-8">
+        <div className="w-full max-w-full mx-auto flex flex-col gap-8 sm:gap-14 pb-4 sm:pb-8">
           {/* Branch 1: Promoción Médica */}
           {(activeDivision === 'medica' || activeDivision === 'all') &&
             renderOrgChartBranch(
