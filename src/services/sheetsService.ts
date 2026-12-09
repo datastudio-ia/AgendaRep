@@ -21,13 +21,28 @@ export const CANONICAL_DATABASE_TITLE = 'Agenda de Representantes Calox - Base d
 export const CANONICAL_SHEET_KEY = 'calox_canonical_linked_sheet_v1';
 const LINKED_SHEET_KEY = 'calox_linked_sheet_v1';
 
+export const getDefaultSpreadsheetIdFromEnv = (): string => {
+  if (typeof import.meta !== 'undefined' && import.meta.env) {
+    const raw =
+      import.meta.env.VITE_GOOGLE_SHEETS_ID ||
+      import.meta.env.VITE_SPREADSHEET_ID ||
+      '';
+    if (raw && String(raw).trim()) {
+      return extractSpreadsheetId(String(raw).trim());
+    }
+  }
+  return '';
+};
+
 export const getGoogleSheetsScriptUrl = (): string => {
   if (typeof localStorage !== 'undefined') {
     const saved = localStorage.getItem('calox_google_sheets_script_url');
     if (saved && saved.trim()) return saved.trim();
   }
   if (typeof import.meta !== 'undefined' && import.meta.env) {
-    const envUrl = import.meta.env.VITE_GOOGLE_SHEETS_SCRIPT_URL || import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL;
+    const envUrl =
+      import.meta.env.VITE_GOOGLE_SHEETS_SCRIPT_URL ||
+      import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL;
     if (envUrl && String(envUrl).trim()) return String(envUrl).trim();
   }
   return '';
@@ -93,14 +108,67 @@ export const saveLocalRepMutation = (
   }
 };
 
+export const pruneLocalRepMutations = (options?: {
+  clearAllSynced?: boolean;
+  resolvedKeys?: string[];
+  maxSyncedAgeMs?: number;
+}): void => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = getLocalRepMutations();
+    const now = Date.now();
+    const maxAge = options?.maxSyncedAgeMs ?? 90_000;
+    const resolvedSet = new Set(options?.resolvedKeys || []);
+    let changed = false;
+
+    for (const [key, mut] of Object.entries(current)) {
+      if (resolvedSet.has(key) || resolvedSet.has(mut.rep?.id)) {
+        delete current[key];
+        changed = true;
+      } else if (mut.syncedRemotely && (options?.clearAllSynced || now - (mut.updatedAt || 0) > maxAge)) {
+        delete current[key];
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      localStorage.setItem(LOCAL_REP_MUTATIONS_KEY, JSON.stringify(current));
+    }
+  } catch (e) {
+    console.warn('Error pruning local rep mutations:', e);
+  }
+};
+
 export const getLinkedSpreadsheetInfo = (): LinkedSpreadsheetInfo | null => {
   try {
-    const canonicalRaw = localStorage.getItem(CANONICAL_SHEET_KEY);
-    if (canonicalRaw) return JSON.parse(canonicalRaw);
-    const raw = localStorage.getItem(LINKED_SHEET_KEY);
-    if (raw) return JSON.parse(raw);
+    if (typeof localStorage !== 'undefined') {
+      const canonicalRaw = localStorage.getItem(CANONICAL_SHEET_KEY);
+      if (canonicalRaw) return JSON.parse(canonicalRaw);
+      const raw = localStorage.getItem(LINKED_SHEET_KEY);
+      if (raw) return JSON.parse(raw);
+    }
   } catch (e) {
     console.error('Error reading linked spreadsheet from localStorage:', e);
+  }
+
+  // Fallback to Vercel / Vite environment variables so new browsers/devices auto-sync on boot
+  const envSheetId = getDefaultSpreadsheetIdFromEnv();
+  if (envSheetId) {
+    return {
+      spreadsheetId: envSheetId,
+      spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${envSheetId}/edit`,
+      title: CANONICAL_DATABASE_TITLE,
+      sheetTabName: 'Representantes',
+    };
+  }
+  const envScriptUrl = getGoogleSheetsScriptUrl();
+  if (envScriptUrl) {
+    return {
+      spreadsheetId: envScriptUrl,
+      spreadsheetUrl: envScriptUrl,
+      title: CANONICAL_DATABASE_TITLE,
+      sheetTabName: 'Representantes',
+    };
   }
   return null;
 };
@@ -686,29 +754,69 @@ export interface PullSyncResult {
 }
 
 /**
- * PULL SYNC: Fetch all rows from Google Sheets, compare against existing local reps,
- * add new representatives and update modified ones.
+ * Normalizes any Google Apps Script JSON payload (2D array of strings OR array of objects)
+ * into a standard 2D array [headers, ...rows] so buildHeaderColumnMap never crashes.
  */
-export async function pullRepsFromSpreadsheet(
-  spreadsheetId: string,
-  localReps: Representante[],
-  tabName?: string
-): Promise<PullSyncResult> {
-  const token = await getAccessToken();
+function normalizeRemoteRows(raw: any): string[][] {
+  if (!raw) return [];
+  const list = Array.isArray(raw)
+    ? raw
+    : raw.values || raw.data || raw.rows || raw.items || raw.representantes || raw.gerentes || raw.credenciales || null;
 
-  let rows: string[][] = [];
+  if (!Array.isArray(list) || list.length === 0) return [];
+
+  // Case 1: Standard 2D array [[header1, header2...], [val1, val2...]]
+  if (Array.isArray(list[0])) {
+    return list.map((r: any[]) =>
+      Array.isArray(r) ? r.map((cell) => (cell !== null && cell !== undefined ? String(cell) : '')) : []
+    );
+  }
+
+  // Case 2: Array of JSON objects [{ Codigo: "...", Representante: "...", ... }]
+  if (typeof list[0] === 'object' && list[0] !== null) {
+    const headerSet = new Set<string>();
+    list.forEach((item: Record<string, any>) => {
+      if (item && typeof item === 'object') {
+        Object.keys(item).forEach((k) => headerSet.add(k));
+      }
+    });
+    const headers = Array.from(headerSet);
+    if (headers.length === 0) return [];
+    const dataRows = list.map((item: Record<string, any>) =>
+      headers.map((h) => (item && item[h] !== null && item[h] !== undefined ? String(item[h]) : ''))
+    );
+    return [headers, ...dataRows];
+  }
+
+  return [];
+}
+
+/**
+ * Helper to fetch fresh un-cached rows from a sheet tab via:
+ * 1) Google Apps Script Web App GET (?t=Date.now() & cache: 'no-store')
+ * 2) Google Sheets REST API v4 (cache: 'no-store')
+ * 3) Google Sheets Public GViz CSV (&t=Date.now() & cache: 'no-store')
+ */
+async function fetchSheetTabRows(
+  spreadsheetId: string,
+  tabName?: string
+): Promise<{
+  rows: string[][];
+  source: 'apps_script' | 'sheets_api_v4' | 'gviz_csv' | 'none';
+  requiresAuth?: boolean;
+}> {
+  const token = await getAccessToken();
+  const isScriptOnlyId = Boolean(spreadsheetId && spreadsheetId.includes('script.google.com'));
+  const scriptEndpoint = (isScriptOnlyId ? spreadsheetId : '') || getGoogleSheetsScriptUrl();
   let targetTab = tabName;
 
-  const scriptEndpoint =
-    (spreadsheetId.includes('script.google.com') ? spreadsheetId : '') ||
-    getGoogleSheetsScriptUrl();
-
-  // 1. If a Google Apps Script endpoint is configured, read fresh un-cached data via GET with ?t=${Date.now()} and cache: 'no-store'
+  // 1. Google Apps Script Web App GET (strongly consistent, zero CDN cache)
   if (scriptEndpoint) {
     try {
       const glue = scriptEndpoint.includes('?') ? '&' : '?';
       const tabParam = targetTab ? `&sheetName=${encodeURIComponent(targetTab)}` : '';
-      const scriptUrl = `${scriptEndpoint}${glue}t=${Date.now()}${tabParam}`;
+      const sheetIdParam = !isScriptOnlyId && spreadsheetId ? `&spreadsheetId=${encodeURIComponent(spreadsheetId)}` : '';
+      const scriptUrl = `${scriptEndpoint}${glue}t=${Date.now()}${tabParam}${sheetIdParam}`;
       const scriptRes = await fetch(scriptUrl, {
         method: 'GET',
         cache: 'no-store',
@@ -716,16 +824,18 @@ export async function pullRepsFromSpreadsheet(
       });
       if (scriptRes.ok) {
         const text = await scriptRes.text();
-        try {
-          const json = JSON.parse(text);
-          const raw = json.values || json.data || json.rows || (Array.isArray(json) ? json : null);
-          if (Array.isArray(raw) && raw.length > 0) {
-            rows = raw;
-          }
-        } catch {
-          const parsed = parseCsvText(text);
-          if (parsed.headers.length > 0) {
-            rows = [parsed.headers, ...parsed.rows];
+        if (!(text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html'))) {
+          try {
+            const json = JSON.parse(text);
+            const normalized = normalizeRemoteRows(json);
+            if (normalized.length > 0) {
+              return { rows: normalized, source: 'apps_script' };
+            }
+          } catch {
+            const parsed = parseCsvText(text);
+            if (parsed.headers.length > 0) {
+              return { rows: [parsed.headers, ...parsed.rows], source: 'apps_script' };
+            }
           }
         }
       }
@@ -734,14 +844,16 @@ export async function pullRepsFromSpreadsheet(
     }
   }
 
-  // 2. If not loaded yet and OAuth token is present, read from Google Sheets API v4 with cache: 'no-store'
-  if (rows.length === 0 && token && token !== 'local-token' && !spreadsheetId.includes('script.google.com')) {
+  // 2. Google Sheets API v4 (strongly consistent, zero CDN cache)
+  if (token && token !== 'local-token' && spreadsheetId && !isScriptOnlyId) {
     try {
       if (!targetTab) {
         const details = await getSpreadsheetDetails(spreadsheetId);
-        targetTab = details.sheets.find(s => s.toLowerCase().includes('representante')) || details.sheets[0] || 'Representantes';
+        targetTab =
+          details.sheets.find((s) => s.toLowerCase().includes('representante')) ||
+          details.sheets[0] ||
+          'Representantes';
       }
-
       const range = `${encodeURIComponent(targetTab)}!A1:Z`;
       const res = await fetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`,
@@ -753,35 +865,55 @@ export async function pullRepsFromSpreadsheet(
           },
         }
       );
-
       if (res.ok) {
         const data = await res.json();
-        rows = data.values || [];
+        const apiRows = normalizeRemoteRows(data.values || []);
+        if (apiRows.length > 0) {
+          return { rows: apiRows, source: 'sheets_api_v4' };
+        }
       }
     } catch (apiErr) {
       console.warn('API v4 pull failed, falling back to public CSV pull:', apiErr);
     }
   }
 
-  // 3. Fallback to public CSV export with &t=${Date.now()} and cache: 'no-store'
-  if (rows.length === 0 && !spreadsheetId.includes('script.google.com')) {
+  // 3. Public GViz CSV export
+  if (spreadsheetId && !isScriptOnlyId) {
     try {
       const publicData = await fetchSpreadsheetPublicCsv(spreadsheetId, targetTab);
       if (publicData.headers.length > 0) {
-        rows = [publicData.headers, ...publicData.rows];
+        return { rows: [publicData.headers, ...publicData.rows], source: 'gviz_csv' };
       }
     } catch (publicErr) {
       if (!token || token === 'local-token') {
-        return {
-          updatedReps: localReps,
-          stats: { added: 0, updated: 0, unchanged: localReps.length, totalRemote: 0 },
-          requiresAuth: true,
-          message:
-            'Para sincronizar esta hoja: asegúrate de que esté compartida en Google Sheets como "Cualquiera con el enlace puede ver", o conecta tu cuenta de Google.',
-        };
+        return { rows: [], source: 'none', requiresAuth: true };
       }
       throw publicErr;
     }
+  }
+
+  return { rows: [], source: 'none' };
+}
+
+/**
+ * PULL SYNC: Fetch all rows from Google Sheets, compare against existing local reps,
+ * add new representatives, update modified ones, and reflect deletions cleanly.
+ */
+export async function pullRepsFromSpreadsheet(
+  spreadsheetId: string,
+  localReps: Representante[],
+  tabName?: string
+): Promise<PullSyncResult> {
+  const { rows, source, requiresAuth } = await fetchSheetTabRows(spreadsheetId, tabName);
+
+  if (requiresAuth) {
+    return {
+      updatedReps: localReps,
+      stats: { added: 0, updated: 0, unchanged: localReps.length, totalRemote: 0 },
+      requiresAuth: true,
+      message:
+        'Para sincronizar esta hoja: asegúrate de que esté compartida en Google Sheets como "Cualquiera con el enlace puede ver", o conecta tu cuenta de Google.',
+    };
   }
 
   if (rows.length < 2) {
@@ -789,6 +921,15 @@ export async function pullRepsFromSpreadsheet(
       updatedReps: localReps,
       stats: { added: 0, updated: 0, unchanged: localReps.length, totalRemote: 0 },
     };
+  }
+
+  // Strongly consistent sources (Apps Script / API v4) reflect writes immediately,
+  // so clear any old already-synced local mutations so remote edits/deletes from other devices always win.
+  const isStronglyConsistent = source === 'apps_script' || source === 'sheets_api_v4';
+  if (isStronglyConsistent) {
+    pruneLocalRepMutations({ clearAllSynced: true });
+  } else {
+    pruneLocalRepMutations({ maxSyncedAgeMs: 90_000 });
   }
 
   const headers = rows[0];
@@ -801,8 +942,9 @@ export async function pullRepsFromSpreadsheet(
 
   const mutations = getLocalRepMutations();
   const mutationList = Object.values(mutations);
+  const resolvedMutationKeys: string[] = [];
 
-  // Build the authoritative representative list from remote spreadsheet rows + verified local mutations
+  // Build the authoritative representative list from remote spreadsheet rows + pending local mutations
   const freshReps: Representante[] = [];
   const matchedMutationIds = new Set<string>();
 
@@ -821,8 +963,9 @@ export async function pullRepsFromSpreadsheet(
     const cleanCedula = cedula ? cedula.replace(/\D/g, '') : '';
     const cleanNombre = nombre ? nombre.trim().toUpperCase() : '';
 
-    // Check if this row was deleted locally or modified by a recent mutation
-    const matchingMutation = mutationList.find(m => {
+    // Only apply local mutations if they are unsynced locally OR guarding GViz CSV cache lag
+    const matchingMutation = mutationList.find((m) => {
+      if (isStronglyConsistent && m.syncedRemotely) return false;
       const mOrigCed = (m.originalCedula || '').replace(/\D/g, '');
       const mNewCed = (m.rep.cedula || '').replace(/\D/g, '');
       const mOrigNom = (m.originalNombre || '').trim().toUpperCase();
@@ -868,7 +1011,7 @@ export async function pullRepsFromSpreadsheet(
     };
 
     // Match with existing local rep to preserve stable IDs across updates
-    const existing = localReps.find(r => {
+    const existing = localReps.find((r) => {
       const rCedula = r.cedula ? r.cedula.replace(/\D/g, '') : '';
       const rNombre = r.nombre ? r.nombre.trim().toUpperCase() : '';
       return (
@@ -878,7 +1021,6 @@ export async function pullRepsFromSpreadsheet(
       );
     });
 
-    // If there is a local mutation and the public CSV cache hasn't reflected it yet, preserve the mutated fields
     if (matchingMutation && (matchingMutation.action === 'update' || matchingMutation.action === 'create')) {
       const sheetReflectsMutation =
         cleanNombre === (matchingMutation.rep.nombre || '').trim().toUpperCase() &&
@@ -886,12 +1028,14 @@ export async function pullRepsFromSpreadsheet(
         (repFromSheet.telefono || '') === (matchingMutation.rep.telefono || '') &&
         (repFromSheet.correo || '').toLowerCase() === (matchingMutation.rep.correo || '').toLowerCase() &&
         (repFromSheet.ciudad || '').toUpperCase() === (matchingMutation.rep.ciudad || '').toUpperCase() &&
-        (repFromSheet.region || '').toUpperCase() === (matchingMutation.rep.region || '').toUpperCase() &&
+        getStandardRegion(repFromSheet.region || '') === getStandardRegion(matchingMutation.rep.region || '') &&
         (repFromSheet.unidadNegocio || '').toUpperCase() === (matchingMutation.rep.unidadNegocio || '').toUpperCase() &&
         (repFromSheet.gerenteDistrito || '').toUpperCase() === (matchingMutation.rep.gerenteDistrito || '').toUpperCase() &&
         (repFromSheet.codigoSector || '') === (matchingMutation.rep.codigoSector || '');
 
-      if (!sheetReflectsMutation) {
+      if (sheetReflectsMutation) {
+        resolvedMutationKeys.push(matchingMutation.rep.id);
+      } else {
         freshReps.push({
           ...(existing || {}),
           ...repFromSheet,
@@ -919,10 +1063,9 @@ export async function pullRepsFromSpreadsheet(
       freshReps.push({
         ...existing,
         ...repFromSheet,
-        tipoRepresentante:
-          repFromSheet.unidadNegocio?.toUpperCase().includes('COMERCIAL')
-            ? 'Comercial'
-            : 'Visita Médica',
+        tipoRepresentante: repFromSheet.unidadNegocio?.toUpperCase().includes('COMERCIAL')
+          ? 'Comercial'
+          : 'Visita Médica',
       } as Representante);
 
       if (hasChanges) {
@@ -931,9 +1074,12 @@ export async function pullRepsFromSpreadsheet(
         unchangedCount++;
       }
     } else {
-      // New row added in Google Sheets
+      // Deterministic ID so keys and edits remain stable across reloads
+      const stableId = cleanCedula
+        ? `rep-ci-${cleanCedula}`
+        : `rep-nom-${cleanNombre.replace(/[^A-Z0-9]+/g, '-').toLowerCase()}-${rowIdx}`;
       const newRep: Representante = {
-        id: `sheet-rep-${Date.now()}-${rowIdx}`,
+        id: stableId,
         status: repFromSheet.status || 'ACTIVO',
         num: repFromSheet.num || String(freshReps.length + 1),
         cedula: repFromSheet.cedula || '',
@@ -948,21 +1094,21 @@ export async function pullRepsFromSpreadsheet(
         fechaIngreso: repFromSheet.fechaIngreso || '',
         telefono: repFromSheet.telefono || '',
         correo: repFromSheet.correo || '',
-        tipoRepresentante:
-          repFromSheet.unidadNegocio?.toUpperCase().includes('COMERCIAL')
-            ? 'Comercial'
-            : 'Visita Médica',
+        tipoRepresentante: repFromSheet.unidadNegocio?.toUpperCase().includes('COMERCIAL')
+          ? 'Comercial'
+          : 'Visita Médica',
       };
       freshReps.push(newRep);
       addedCount++;
     }
   });
 
-  // Also ensure any newly created local reps that haven't appeared in cached CSV yet remain in the list
-  mutationList.forEach(m => {
+  // Also ensure any pending unsynced (or GViz-lagging) created local reps remain in the list
+  mutationList.forEach((m) => {
+    if (isStronglyConsistent && m.syncedRemotely) return;
     if (m.action === 'create' && !matchedMutationIds.has(m.rep.id)) {
       const alreadyInFresh = freshReps.some(
-        r =>
+        (r) =>
           r.id === m.rep.id ||
           (r.cedula && m.rep.cedula && r.cedula.replace(/\D/g, '') === m.rep.cedula.replace(/\D/g, ''))
       );
@@ -971,6 +1117,10 @@ export async function pullRepsFromSpreadsheet(
       }
     }
   });
+
+  if (resolvedMutationKeys.length > 0) {
+    pruneLocalRepMutations({ resolvedKeys: resolvedMutationKeys });
+  }
 
   // Update last sync time
   const currentInfo = getLinkedSpreadsheetInfo();
@@ -990,6 +1140,149 @@ export async function pullRepsFromSpreadsheet(
       totalRemote: dataRows.length,
     },
   };
+}
+
+/**
+ * PULL SYNC GDs: Fetch fresh Gerentes de Distrito & Coordinadores from Google Sheets.
+ */
+export async function pullGdsFromSpreadsheet(
+  spreadsheetId: string,
+  localGds: GerenteDistrito[],
+  tabName: string = 'Gerentes de Distrito'
+): Promise<GerenteDistrito[] | null> {
+  const { rows } = await fetchSheetTabRows(spreadsheetId, tabName);
+  if (rows.length < 2) return null;
+
+  const headers = rows[0];
+  const normalizedHeaders = headers.map((h) =>
+    (h || '')
+      .toString()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+  );
+
+  // Verify this tab is actually a Gerentes/Líderes tab (has cargo or supervisor column)
+  const hasCargoCol = normalizedHeaders.some((h) => h.includes('cargo') || h.includes('puesto') || h.includes('supervisor'));
+  if (!hasCargoCol) return null;
+
+  const findIdx = (matcher: (h: string) => boolean) => normalizedHeaders.findIndex(matcher);
+  const idxCodigo = findIdx((h) => h.includes('codigo') || h.includes('sector'));
+  const idxCedula = findIdx((h) => h.includes('cedula') || h === 'ci' || h === 'c.i.');
+  const idxNombre = findIdx((h) => h.includes('lider') || h.includes('gerente') || h.includes('nombre'));
+  const idxTel = findIdx((h) => h.includes('tel') || h.includes('cel') || h.includes('movil'));
+  const idxCorreo = findIdx((h) => h.includes('correo') || h.includes('mail'));
+  const idxCiudad = findIdx((h) => h.includes('ciudad'));
+  const idxEstado = findIdx((h) => h === 'estado' || h.includes('entidad'));
+  const idxRegion = findIdx((h) => h.includes('region'));
+  const idxCargo = findIdx((h) => h.includes('cargo') || h.includes('puesto'));
+  const idxSupervisor = findIdx((h) => h.includes('supervisor'));
+  const idxFecha = findIdx((h) => h.includes('fecha') || h.includes('ingreso'));
+  const idxStatus = findIdx((h) => h.includes('estatus') || h.includes('status'));
+
+  const freshGds: GerenteDistrito[] = [];
+  rows.slice(1).forEach((row, rowIdx) => {
+    const get = (idx: number) => (idx >= 0 && row[idx] !== undefined ? String(row[idx]).trim() : '');
+    const nombre = get(idxNombre);
+    const cedula = get(idxCedula);
+    if (!nombre && !cedula) return;
+
+    const cleanCed = cedula.replace(/\D/g, '');
+    const cleanNom = nombre.toUpperCase();
+    const existing = localGds.find(
+      (g) =>
+        (cleanCed && g.cedula?.replace(/\D/g, '') === cleanCed) ||
+        (cleanNom && g.nombre?.trim().toUpperCase() === cleanNom)
+    );
+
+    freshGds.push({
+      id: existing?.id || (cleanCed ? `GD-${cleanCed}` : `GD-row-${rowIdx}`),
+      status: get(idxStatus) || existing?.status || 'ACTIVO',
+      cedula: cedula || existing?.cedula || '',
+      nombre: nombre || existing?.nombre || '',
+      cargo: get(idxCargo) || existing?.cargo || 'GERENTE DE DISTRITO',
+      region: get(idxRegion) || existing?.region || '',
+      ciudad: get(idxCiudad) || existing?.ciudad || '',
+      estado: get(idxEstado) || existing?.estado || '',
+      codigoSector: get(idxCodigo) || existing?.codigoSector || '',
+      supervisor: get(idxSupervisor) || existing?.supervisor || '',
+      fechaIngreso: get(idxFecha) || existing?.fechaIngreso || '',
+      telefono: get(idxTel) || existing?.telefono || '',
+      correo: get(idxCorreo) || existing?.correo || '',
+    });
+  });
+
+  return freshGds.length > 0 ? freshGds : null;
+}
+
+/**
+ * PULL SYNC CREDENCIALES: Fetch fresh Credenciales Droguerías from Google Sheets.
+ */
+export async function pullCredencialesFromSpreadsheet(
+  spreadsheetId: string,
+  localCreds: CredencialDrogueria[],
+  tabName: string = 'Credenciales Droguerías'
+): Promise<CredencialDrogueria[] | null> {
+  const { rows } = await fetchSheetTabRows(spreadsheetId, tabName);
+  if (rows.length < 2) return null;
+
+  const headers = rows[0];
+  const normalizedHeaders = headers.map((h) =>
+    (h || '')
+      .toString()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+  );
+
+  const hasDrogueriaCol = normalizedHeaders.some((h) => h.includes('drogueria') || h.includes('usuario'));
+  if (!hasDrogueriaCol) return null;
+
+  const findIdx = (matcher: (h: string) => boolean) => normalizedHeaders.findIndex(matcher);
+  const idxDrog = findIdx((h) => h.includes('drogueria') || h.includes('drog'));
+  const idxRep = findIdx((h) => h.includes('representante') || h.includes('nombre') || h.includes('asesor'));
+  const idxCedula = findIdx((h) => h.includes('cedula') || h === 'ci' || h === 'c.i.');
+  const idxCargo = findIdx((h) => h.includes('cargo'));
+  const idxRegion = findIdx((h) => h.includes('region'));
+  const idxCorreo = findIdx((h) => h.includes('correo') || h.includes('mail'));
+  const idxUser = findIdx((h) => h.includes('usuario') || h.includes('login') || h.includes('user'));
+  const idxPass = findIdx((h) => h.includes('clave') || h.includes('password') || h.includes('contrasena'));
+  const idxPortal = findIdx((h) => h.includes('portal') || h.includes('url') || h.includes('link'));
+  const idxStatus = findIdx((h) => h.includes('estatus') || h.includes('status'));
+
+  const freshCreds: CredencialDrogueria[] = [];
+  rows.slice(1).forEach((row, rowIdx) => {
+    const get = (idx: number) => (idx >= 0 && row[idx] !== undefined ? String(row[idx]).trim() : '');
+    const drogueria = get(idxDrog);
+    const representante = get(idxRep);
+    const usuario = get(idxUser);
+    if (!drogueria && !representante && !usuario) return;
+
+    const existing = localCreds.find(
+      (c) =>
+        c.drogueria?.trim().toUpperCase() === drogueria.toUpperCase() &&
+        ((usuario && c.usuario?.trim().toUpperCase() === usuario.toUpperCase()) ||
+          (representante && c.representante?.trim().toUpperCase() === representante.toUpperCase()))
+    );
+
+    freshCreds.push({
+      id: existing?.id || `cred-${drogueria.replace(/\W+/g, '')}-${usuario || rowIdx}`.toLowerCase(),
+      drogueria: drogueria || existing?.drogueria || '',
+      representante: representante || existing?.representante || '',
+      cedula: get(idxCedula) || existing?.cedula || '',
+      cargo: get(idxCargo) || existing?.cargo || '',
+      region: get(idxRegion) || existing?.region || '',
+      correo: get(idxCorreo) || existing?.correo || '',
+      usuario: usuario || existing?.usuario || '',
+      password: get(idxPass) || existing?.password || '',
+      portalUrl: get(idxPortal) || existing?.portalUrl || '',
+      estatus: get(idxStatus) || existing?.estatus || 'Activo',
+    });
+  });
+
+  return freshCreds.length > 0 ? freshCreds : null;
 }
 
 export interface PushSyncResult {
@@ -1371,32 +1664,72 @@ export async function deleteRepFromSpreadsheet(
     getGoogleSheetsScriptUrl();
 
   if (scriptEndpoint) {
-    try {
-      const glue = scriptEndpoint.includes('?') ? '&' : '?';
-      const postUrl = `${scriptEndpoint}${glue}t=${Date.now()}`;
-      const res = await fetch(postUrl, {
-        method: 'POST',
-        mode: 'cors',
-        cache: 'no-store',
-        redirect: 'follow',
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8',
-        },
-        body: JSON.stringify({
-          action: 'delete',
-          id: repId,
-          originalCedula: (cedula || '').replace(/\D/g, ''),
-          originalNombre: (nombre || '').trim().toUpperCase(),
-          cedula: (cedula || '').replace(/\D/g, ''),
-          nombre: (nombre || '').trim().toUpperCase(),
-          sheetName: tabName || 'Representantes',
-          spreadsheetId: spreadsheetId && !spreadsheetId.includes('script.google.com') ? spreadsheetId : '',
-        }),
-      });
-      if (res.ok) return true;
-    } catch (scriptErr) {
-      console.error('Error deleting row via Google Apps Script:', scriptErr);
+    const glue = scriptEndpoint.includes('?') ? '&' : '?';
+    const postUrl = `${scriptEndpoint}${glue}t=${Date.now()}`;
+    const res = await fetch(postUrl, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'delete',
+        id: repId,
+        originalCedula: (cedula || '').replace(/\D/g, ''),
+        originalNombre: (nombre || '').trim().toUpperCase(),
+        cedula: (cedula || '').replace(/\D/g, ''),
+        nombre: (nombre || '').trim().toUpperCase(),
+        sheetName: tabName || 'Representantes',
+        spreadsheetId: spreadsheetId && !spreadsheetId.includes('script.google.com') ? spreadsheetId : '',
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Error al eliminar en Google Apps Script (${res.status}): ${errText || res.statusText}`);
     }
+
+    const responseText = await res.text();
+    let parsedResult: any = null;
+    try {
+      parsedResult = JSON.parse(responseText);
+    } catch {
+      if (responseText.includes('<!DOCTYPE html>') && responseText.includes('script.google.com')) {
+        throw new Error(
+          'El Web App de Google Apps Script devolvió una página de permisos. Verifica que esté implementado con acceso para "Cualquier persona".'
+        );
+      }
+    }
+    if (parsedResult && (parsedResult.status === 'error' || parsedResult.ok === false || parsedResult.error)) {
+      throw new Error(parsedResult.message || parsedResult.error || 'Error al eliminar la fila en Google Sheets.');
+    }
+
+    saveLocalRepMutation(
+      {
+        id: repId,
+        num: '',
+        nombre: nombre || '',
+        cedula: cedula || '',
+        telefono: '',
+        correo: '',
+        status: 'INACTIVO',
+        region: '',
+        ciudad: '',
+        estado: '',
+        unidadNegocio: '',
+        tipoRepresentante: 'Visita Médica',
+        gerenteDistrito: '',
+        codigoSector: '',
+        secuencia: '',
+        fechaIngreso: '',
+      },
+      'delete',
+      undefined,
+      true
+    );
+    return true;
   }
 
   const token = await getAccessToken();
@@ -1592,10 +1925,63 @@ export async function ensureSheetTabExists(
 export async function syncGdToSpreadsheet(
   spreadsheetId: string,
   gd: GerenteDistrito,
-  tabName?: string
+  tabName?: string,
+  originalName?: string
 ): Promise<PushSyncResult> {
+  const defaultTab = tabName || 'Gerentes de Distrito';
+  const scriptEndpoint =
+    (spreadsheetId && spreadsheetId.includes('script.google.com') ? spreadsheetId : '') ||
+    getGoogleSheetsScriptUrl();
+
+  if (scriptEndpoint) {
+    const glue = scriptEndpoint.includes('?') ? '&' : '?';
+    const postUrl = `${scriptEndpoint}${glue}t=${Date.now()}`;
+    const res = await fetch(postUrl, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'update',
+        entityType: 'gd',
+        id: gd.id,
+        originalCedula: (gd.cedula || '').replace(/\D/g, ''),
+        originalNombre: (originalName || gd.nombre || '').trim().toUpperCase(),
+        cedula: (gd.cedula || '').replace(/\D/g, ''),
+        nombre: (gd.nombre || '').trim().toUpperCase(),
+        sheetName: defaultTab,
+        spreadsheetId: spreadsheetId && !spreadsheetId.includes('script.google.com') ? spreadsheetId : '',
+        data: gd,
+        rowValues: gdToRowByHeaders(gd, CALOX_GD_HEADERS),
+        headers: CALOX_GD_HEADERS,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Error al guardar líder en Google Apps Script (${res.status}): ${errText || res.statusText}`);
+    }
+    const text = await res.text();
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      if (text.includes('<!DOCTYPE html>') && text.includes('script.google.com')) {
+        throw new Error('El Web App de Google Apps Script requiere acceso para "Cualquier persona".');
+      }
+    }
+    if (parsed && (parsed.status === 'error' || parsed.ok === false || parsed.error)) {
+      throw new Error(parsed.message || parsed.error || 'Error reportado por Apps Script.');
+    }
+    return {
+      action: parsed?.action === 'created' ? 'created' : 'updated',
+      rowNumber: Number(parsed?.row || parsed?.rowNumber || 1),
+      sheetTitle: parsed?.sheetName || defaultTab,
+    };
+  }
+
   const token = await getAccessToken();
-  if (!token) throw new Error('Debes iniciar sesión con Google para sincronizar con la hoja.');
+  if (!token || token === 'local-token') throw new Error('Debes iniciar sesión con Google o configurar Apps Script para sincronizar con la hoja.');
 
   const targetTab = tabName || (await ensureSheetTabExists(spreadsheetId, 'Gerentes de Distrito', CALOX_GD_HEADERS));
 
@@ -1715,8 +2101,39 @@ export async function deleteGdFromSpreadsheet(
   nombre?: string,
   tabName?: string
 ): Promise<boolean> {
+  const defaultTab = tabName || 'Gerentes de Distrito';
+  const scriptEndpoint =
+    (spreadsheetId && spreadsheetId.includes('script.google.com') ? spreadsheetId : '') ||
+    getGoogleSheetsScriptUrl();
+
+  if (scriptEndpoint) {
+    const glue = scriptEndpoint.includes('?') ? '&' : '?';
+    const res = await fetch(`${scriptEndpoint}${glue}t=${Date.now()}`, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'delete',
+        entityType: 'gd',
+        id: gdId,
+        originalCedula: (cedula || '').replace(/\D/g, ''),
+        originalNombre: (nombre || '').trim().toUpperCase(),
+        cedula: (cedula || '').replace(/\D/g, ''),
+        nombre: (nombre || '').trim().toUpperCase(),
+        sheetName: defaultTab,
+        spreadsheetId: spreadsheetId && !spreadsheetId.includes('script.google.com') ? spreadsheetId : '',
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Error al eliminar líder en Google Apps Script (${res.status})`);
+    }
+    return true;
+  }
+
   const token = await getAccessToken();
-  if (!token) return false;
+  if (!token || token === 'local-token') return false;
 
   try {
     const targetTab = tabName || (await ensureSheetTabExists(spreadsheetId, 'Gerentes de Distrito', CALOX_GD_HEADERS));
@@ -1808,8 +2225,54 @@ export async function syncCredencialToSpreadsheet(
   cred: CredencialDrogueria,
   tabName?: string
 ): Promise<PushSyncResult> {
+  const defaultTab = tabName || 'Credenciales Droguerías';
+  const scriptEndpoint =
+    (spreadsheetId && spreadsheetId.includes('script.google.com') ? spreadsheetId : '') ||
+    getGoogleSheetsScriptUrl();
+
+  if (scriptEndpoint) {
+    const glue = scriptEndpoint.includes('?') ? '&' : '?';
+    const res = await fetch(`${scriptEndpoint}${glue}t=${Date.now()}`, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'update',
+        entityType: 'credencial',
+        id: cred.id,
+        originalCedula: (cred.cedula || '').replace(/\D/g, ''),
+        originalNombre: (cred.representante || '').trim().toUpperCase(),
+        drogueria: (cred.drogueria || '').trim().toUpperCase(),
+        usuario: (cred.usuario || '').trim().toUpperCase(),
+        sheetName: defaultTab,
+        spreadsheetId: spreadsheetId && !spreadsheetId.includes('script.google.com') ? spreadsheetId : '',
+        data: cred,
+        rowValues: credToRowByHeaders(cred, CALOX_CREDENCIALES_HEADERS),
+        headers: CALOX_CREDENCIALES_HEADERS,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Error al guardar credencial en Google Apps Script (${res.status})`);
+    }
+    const text = await res.text();
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {}
+    if (parsed && (parsed.status === 'error' || parsed.ok === false || parsed.error)) {
+      throw new Error(parsed.message || parsed.error || 'Error reportado por Apps Script.');
+    }
+    return {
+      action: parsed?.action === 'created' ? 'created' : 'updated',
+      rowNumber: Number(parsed?.row || parsed?.rowNumber || 1),
+      sheetTitle: parsed?.sheetName || defaultTab,
+    };
+  }
+
   const token = await getAccessToken();
-  if (!token) throw new Error('Debes iniciar sesión con Google para sincronizar con la hoja.');
+  if (!token || token === 'local-token') throw new Error('Debes iniciar sesión con Google o configurar Apps Script para sincronizar con la hoja.');
 
   const targetTab = tabName || (await ensureSheetTabExists(spreadsheetId, 'Credenciales Droguerías', CALOX_CREDENCIALES_HEADERS));
 
@@ -1927,8 +2390,39 @@ export async function deleteCredencialFromSpreadsheet(
   representante?: string,
   tabName?: string
 ): Promise<boolean> {
+  const defaultTab = tabName || 'Credenciales Droguerías';
+  const scriptEndpoint =
+    (spreadsheetId && spreadsheetId.includes('script.google.com') ? spreadsheetId : '') ||
+    getGoogleSheetsScriptUrl();
+
+  if (scriptEndpoint) {
+    const glue = scriptEndpoint.includes('?') ? '&' : '?';
+    const res = await fetch(`${scriptEndpoint}${glue}t=${Date.now()}`, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'delete',
+        entityType: 'credencial',
+        id: credId,
+        drogueria: (drogueria || '').trim().toUpperCase(),
+        usuario: (usuario || '').trim().toUpperCase(),
+        originalCedula: (cedula || '').replace(/\D/g, ''),
+        originalNombre: (representante || '').trim().toUpperCase(),
+        sheetName: defaultTab,
+        spreadsheetId: spreadsheetId && !spreadsheetId.includes('script.google.com') ? spreadsheetId : '',
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Error al eliminar credencial en Google Apps Script (${res.status})`);
+    }
+    return true;
+  }
+
   const token = await getAccessToken();
-  if (!token) return false;
+  if (!token || token === 'local-token') return false;
 
   try {
     const targetTab = tabName || (await ensureSheetTabExists(spreadsheetId, 'Credenciales Droguerías', CALOX_CREDENCIALES_HEADERS));

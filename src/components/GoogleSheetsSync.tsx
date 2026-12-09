@@ -112,16 +112,37 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   const [showAppsScriptCode, setShowAppsScriptCode] = useState(false);
   const [copiedScriptCode, setCopiedScriptCode] = useState(false);
 
-  const handleSaveAppsScriptUrl = (e: React.FormEvent) => {
+  const handleSaveAppsScriptUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = appsScriptUrl.trim();
     setGoogleSheetsScriptUrl(trimmed);
-    setAppsScriptSavedMsg(
-      trimmed
-        ? 'Endpoint de Google Apps Script guardado. Las ediciones de representantes se enviarán automáticamente vía POST (action: "update").'
-        : 'URL de Google Apps Script eliminada.'
-    );
-    setTimeout(() => setAppsScriptSavedMsg(null), 5000);
+    if (trimmed) {
+      if (!linkedSheet) {
+        onUpdateLinkedSheet({
+          spreadsheetId: trimmed,
+          spreadsheetUrl: trimmed,
+          title: CANONICAL_DATABASE_TITLE,
+          sheetTabName: 'Representantes',
+          lastSyncedAt: new Date().toISOString(),
+        });
+      }
+      setAppsScriptSavedMsg(
+        'Endpoint de Google Apps Script guardado. Sincronizando datos en tiempo real (GET/POST)...'
+      );
+      try {
+        await onPullSync();
+        setAppsScriptSavedMsg(
+          'Endpoint de Google Apps Script conectado y sincronizado. Todos los cambios (agregar, editar y eliminar) se guardarán en Google Sheets.'
+        );
+      } catch {
+        setAppsScriptSavedMsg(
+          'Endpoint guardado. Verifica que el Apps Script tenga doGet(e) y doPost(e) implementados con acceso para "Cualquier persona".'
+        );
+      }
+    } else {
+      setAppsScriptSavedMsg('URL de Google Apps Script eliminada.');
+    }
+    setTimeout(() => setAppsScriptSavedMsg(null), 6000);
   };
 
   // Database Visualizer state
@@ -1263,16 +1284,16 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
           </div>
         </div>
 
-        {/* Option C: Google Apps Script Web App URL (doPost / doGet) */}
+        {/* Option C: Google Apps Script Web App URL (doGet + doPost) */}
         <div className="mt-4 bg-[#F8F4F2] p-5 rounded-2xl border border-[#EAE5E1] space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2 text-xs font-bold text-[#1A1A1E]">
                 <Database className="w-4 h-4 text-theme-primary" />
-                <span>Endpoint de Google Apps Script (Sincronización POST sin bloqueo CORS)</span>
+                <span>Endpoint de Google Apps Script (Lectura GET y Escritura POST en Vercel)</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5 font-medium">
-                Pega la URL de tu aplicación web de Google Apps Script (<code className="font-mono text-slate-700">https://script.google.com/macros/s/.../exec</code>) para guardar ediciones de representantes automáticamente mediante <code className="font-mono text-slate-700">POST</code> (<code className="font-mono text-slate-700">action: 'update'</code>).
+                Pega la URL de tu aplicación web de Google Apps Script (<code className="font-mono text-slate-700">https://script.google.com/macros/s/.../exec</code>) para sincronizar en tiempo real altas, ediciones y eliminaciones. En Vercel, también puedes configurarla en la variable de entorno <code className="font-mono text-slate-700">VITE_GOOGLE_SHEETS_SCRIPT_URL</code> para que todos los usuarios se conecten automáticamente.
               </p>
             </div>
             <button
@@ -1280,7 +1301,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
               onClick={() => setShowAppsScriptCode(!showAppsScriptCode)}
               className="px-3.5 py-2 text-xs font-bold text-theme-primary bg-white hover:bg-slate-50 border border-[#EAE5E1] rounded-full transition-all cursor-pointer shrink-0"
             >
-              {showAppsScriptCode ? 'Ocultar código doPost(e)' : 'Ver código doPost(e) para Google Sheets'}
+              {showAppsScriptCode ? 'Ocultar código Apps Script' : 'Ver código doGet + doPost'}
             </button>
           </div>
 
@@ -1296,7 +1317,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
               type="submit"
               className="px-5 py-2.5 text-xs font-bold text-white bg-theme-primary hover:bg-theme-primary-hover rounded-full transition-all shadow-xs cursor-pointer shrink-0"
             >
-              Guardar Endpoint POST
+              Guardar y Sincronizar
             </button>
           </form>
 
@@ -1311,12 +1332,159 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
             <div className="mt-3 bg-[#1A1A1E] text-slate-100 rounded-2xl p-4 space-y-2 border border-slate-800">
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
                 <span className="text-[11px] font-bold text-emerald-400">
-                  Código completo para Extensiones → Apps Script (Código.gs)
+                  Código completo (doGet + doPost) para Extensiones → Apps Script (Código.gs)
                 </span>
                 <button
                   type="button"
                   onClick={() => {
-                    const code = `function doPost(e) {\n  var lock = LockService.getScriptLock();\n  lock.tryLock(10000);\n  try {\n    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';\n    var payload = JSON.parse(raw);\n    var action = String(payload.action || 'update').toLowerCase();\n    var ss = payload.spreadsheetId ? SpreadsheetApp.openById(payload.spreadsheetId) : SpreadsheetApp.getActiveSpreadsheet();\n    var sheet = ss.getSheetByName(payload.sheetName || 'Representantes') || ss.getSheets()[0];\n    var data = sheet.getDataRange().getValues();\n    var headers = data.length > 0 ? data[0] : ['Codigo','Cedula','Representante','Telefono','Correo','Ciudad','Estado','Region','Unidad de Negocio','Gerente de Distrito','Fecha de Ingreso','Estatus'];\n    if (data.length === 0) { sheet.appendRow(headers); data = [headers]; }\n    var norm = function(v) { return String(v || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]/g, ''); };\n    var digits = function(v) { return String(v || '').replace(/\\D/g, ''); };\n    var upper = function(v) { return String(v || '').trim().toUpperCase(); };\n    var origCed = digits(payload.originalCedula || (payload.data && payload.data.cedula) || payload.cedula);\n    var newCed = digits((payload.data && payload.data.cedula) || payload.cedula);\n    var origNom = upper(payload.originalNombre || (payload.data && payload.data.nombre) || payload.nombre);\n    var newNom = upper((payload.data && payload.data.nombre) || payload.nombre);\n    var targetRow = -1;\n    for (var i = 1; i < data.length; i++) {\n      var row = data[i];\n      var match = row.some(function(cell) {\n        var cDig = digits(cell);\n        var cUp = upper(cell);\n        return (origCed && cDig === origCed) || (newCed && cDig === newCed) || (origNom && cUp === origNom) || (newNom && cUp === newNom);\n      });\n      if (match) { targetRow = i + 1; break; }\n    }\n    if (action === 'delete') {\n      if (targetRow > 1) sheet.deleteRow(targetRow);\n      return ContentService.createTextOutput(JSON.stringify({ status: 'success', ok: true, action: 'deleted', row: targetRow })).setMimeType(ContentService.MimeType.JSON);\n    }\n    var rep = payload.data || payload;\n    var rowValues = Array.isArray(payload.rowValues) && payload.rowValues.length === headers.length ? payload.rowValues : [\n      rep.codigoSector || '', rep.cedula || '', rep.nombre || '', rep.telefono || '', rep.correo || '',\n      rep.ciudad || '', rep.estado || '', rep.region || '', rep.unidadNegocio || '', rep.gerenteDistrito || '',\n      rep.fechaIngreso || '', rep.status || 'ACTIVO'\n    ];\n    if (targetRow > 1) {\n      sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);\n      SpreadsheetApp.flush();\n      return ContentService.createTextOutput(JSON.stringify({ status: 'success', ok: true, action: 'updated', row: targetRow })).setMimeType(ContentService.MimeType.JSON);\n    } else {\n      sheet.appendRow(rowValues);\n      SpreadsheetApp.flush();\n      return ContentService.createTextOutput(JSON.stringify({ status: 'success', ok: true, action: 'created', row: sheet.getLastRow() })).setMimeType(ContentService.MimeType.JSON);\n    }\n  } catch (err) {\n    return ContentService.createTextOutput(JSON.stringify({ status: 'error', ok: false, message: err.toString() })).setMimeType(ContentService.MimeType.JSON);\n  } finally {\n    lock.releaseLock();\n  }\n}`;
+                    const code = [
+                      'function _normText(v) {',
+                      "  return String(v || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim();",
+                      '}',
+                      'function _digits(v) {',
+                      "  return String(v || '').replace(/\\D/g, '');",
+                      '}',
+                      'function _upper(v) {',
+                      "  return String(v || '').trim().toUpperCase();",
+                      '}',
+                      'function _findSheet(ss, sheetName, allowFirstFallback) {',
+                      '  var target = _normText(sheetName);',
+                      '  if (target) {',
+                      '    var sheets = ss.getSheets();',
+                      '    for (var i = 0; i < sheets.length; i++) {',
+                      '      if (_normText(sheets[i].getName()) === target) return sheets[i];',
+                      '    }',
+                      '  }',
+                      '  return allowFirstFallback ? ss.getSheets()[0] : null;',
+                      '}',
+                      'function _jsonResponse(obj) {',
+                      '  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);',
+                      '}',
+                      '',
+                      'function doGet(e) {',
+                      '  try {',
+                      '    var params = (e && e.parameter) ? e.parameter : {};',
+                      "    var sheetName = params.sheetName || 'Representantes';",
+                      '    var ss = params.spreadsheetId ? SpreadsheetApp.openById(params.spreadsheetId) : SpreadsheetApp.getActiveSpreadsheet();',
+                      '    SpreadsheetApp.flush();',
+                      "    var isRepTab = !sheetName || _normText(sheetName).indexOf('representante') !== -1;",
+                      '    var sheet = _findSheet(ss, sheetName, isRepTab);',
+                      '    if (!sheet) {',
+                      "      return _jsonResponse({ status: 'success', ok: true, sheetName: sheetName, values: [] });",
+                      '    }',
+                      '    var values = sheet.getDataRange().getDisplayValues();',
+                      "    return _jsonResponse({ status: 'success', ok: true, sheetName: sheet.getName(), values: values });",
+                      '  } catch (err) {',
+                      "    return _jsonResponse({ status: 'error', ok: false, message: err.toString() });",
+                      '  }',
+                      '}',
+                      '',
+                      'function doPost(e) {',
+                      '  var lock = LockService.getScriptLock();',
+                      '  lock.tryLock(15000);',
+                      '  try {',
+                      "    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';",
+                      '    var payload = JSON.parse(raw);',
+                      "    var action = String(payload.action || 'update').toLowerCase();",
+                      "    var entityType = String(payload.entityType || 'rep').toLowerCase();",
+                      "    var requestedSheet = payload.sheetName || (entityType === 'gd' ? 'Gerentes de Distrito' : entityType === 'credencial' ? 'Credenciales Droguerías' : 'Representantes');",
+                      '    var ss = payload.spreadsheetId ? SpreadsheetApp.openById(payload.spreadsheetId) : SpreadsheetApp.getActiveSpreadsheet();',
+                      "    var sheet = _findSheet(ss, requestedSheet, entityType === 'rep');",
+                      '    if (!sheet) {',
+                      "      if (action === 'delete') return _jsonResponse({ status: 'success', ok: true, action: 'deleted', deleted: false, row: -1 });",
+                      '      sheet = ss.insertSheet(requestedSheet);',
+                      '    }',
+                      '    var data = sheet.getDataRange().getDisplayValues();',
+                      "    var defaultHeaders = Array.isArray(payload.headers) && payload.headers.length > 0 ? payload.headers : ['Codigo','Cedula','Representante','Telefono','Correo','Ciudad','Estado','Region','Unidad de Negocio','Gerente de Distrito','Fecha de Ingreso','Estatus'];",
+                      '    var headers = (data.length > 0 && data[0].some(function(c){ return String(c || "").trim() !== ""; })) ? data[0] : defaultHeaders;',
+                      '    if (data.length === 0 || !data[0].some(function(c){ return String(c || "").trim() !== ""; })) {',
+                      '      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);',
+                      '      data = [headers];',
+                      '    }',
+                      '    var origCed = _digits(payload.originalCedula || (payload.data && payload.data.cedula) || payload.cedula);',
+                      '    var newCed = _digits((payload.data && payload.data.cedula) || payload.cedula);',
+                      '    var origNom = _upper(payload.originalNombre || (payload.data && (payload.data.nombre || payload.data.representante)) || payload.nombre);',
+                      '    var newNom = _upper((payload.data && (payload.data.nombre || payload.data.representante)) || payload.nombre);',
+                      '    var drog = _upper(payload.drogueria || (payload.data && payload.data.drogueria));',
+                      '    var usr = _upper(payload.usuario || (payload.data && payload.data.usuario));',
+                      '    var targetRow = -1;',
+                      '    for (var i = 1; i < data.length; i++) {',
+                      '      var row = data[i];',
+                      "      if (entityType === 'credencial') {",
+                      '        var hasDrog = drog && row.some(function(c){ return _upper(c) === drog; });',
+                      '        var hasUsr = usr && row.some(function(c){ return _upper(c) === usr; });',
+                      '        var hasCed = origCed && row.some(function(c){ return _digits(c) === origCed; });',
+                      '        var hasNom = origNom && row.some(function(c){ return _upper(c) === origNom; });',
+                      '        if (hasDrog && (hasUsr || hasCed || hasNom)) { targetRow = i + 1; break; }',
+                      '      } else {',
+                      '        var match = row.some(function(cell) {',
+                      '          var cDig = _digits(cell);',
+                      '          var cUp = _upper(cell);',
+                      '          return (origCed && cDig === origCed) || (newCed && cDig === newCed) || (origNom && cUp === origNom) || (newNom && cUp === newNom);',
+                      '        });',
+                      '        if (match) { targetRow = i + 1; break; }',
+                      '      }',
+                      '    }',
+                      "    if (action === 'delete') {",
+                      '      if (targetRow > 1) {',
+                      '        sheet.deleteRow(targetRow);',
+                      '        SpreadsheetApp.flush();',
+                      '      }',
+                      "      return _jsonResponse({ status: 'success', ok: true, action: 'deleted', deleted: targetRow > 1, row: targetRow, sheetName: sheet.getName() });",
+                      '    }',
+                      '    var item = payload.data || payload;',
+                      '    var rowValues;',
+                      '    if (Array.isArray(payload.rowValues) && payload.rowValues.length === headers.length) {',
+                      '      rowValues = payload.rowValues;',
+                      '    } else {',
+                      '      rowValues = headers.map(function(h) {',
+                      '        var nh = _normText(h);',
+                      "        if (entityType === 'credencial') {",
+                      "          if (nh.indexOf('drogueria') !== -1) return item.drogueria || '';",
+                      "          if (nh.indexOf('representante') !== -1 || nh.indexOf('nombre') !== -1) return item.representante || '';",
+                      "          if (nh.indexOf('cedula') !== -1) return item.cedula || '';",
+                      "          if (nh.indexOf('cargo') !== -1) return item.cargo || '';",
+                      "          if (nh.indexOf('region') !== -1) return item.region || '';",
+                      "          if (nh.indexOf('correo') !== -1) return item.correo || '';",
+                      "          if (nh.indexOf('usuario') !== -1) return item.usuario || '';",
+                      "          if (nh.indexOf('clave') !== -1 || nh.indexOf('password') !== -1) return item.password || '';",
+                      "          if (nh.indexOf('portal') !== -1 || nh.indexOf('url') !== -1) return item.portalUrl || '';",
+                      "          if (nh.indexOf('estatus') !== -1 || nh.indexOf('status') !== -1) return item.estatus || 'Activo';",
+                      "          return '';",
+                      '        }',
+                      "        if (nh.indexOf('codigo') !== -1 || nh.indexOf('sector') !== -1) return item.codigoSector || '';",
+                      "        if (nh.indexOf('cedula') !== -1) return item.cedula || '';",
+                      "        if (nh.indexOf('gerente') !== -1 && entityType === 'rep') return item.gerenteDistrito || '';",
+                      "        if (nh.indexOf('representante') !== -1 || nh.indexOf('lider') !== -1 || nh.indexOf('nombre') !== -1 || nh.indexOf('gerente') !== -1) return item.nombre || '';",
+                      "        if (nh.indexOf('tel') !== -1 || nh.indexOf('cel') !== -1) return item.telefono || '';",
+                      "        if (nh.indexOf('correo') !== -1 || nh.indexOf('mail') !== -1) return item.correo || '';",
+                      "        if (nh.indexOf('ciudad') !== -1) return item.ciudad || '';",
+                      "        if (nh === 'estado' || nh.indexOf('entidad') !== -1) return item.estado || '';",
+                      "        if (nh.indexOf('region') !== -1) return item.region || '';",
+                      "        if (nh.indexOf('unidad') !== -1 || nh.indexOf('linea') !== -1) return item.unidadNegocio || '';",
+                      "        if (nh.indexOf('cargo') !== -1) return item.cargo || '';",
+                      "        if (nh.indexOf('supervisor') !== -1) return item.supervisor || '';",
+                      "        if (nh.indexOf('fecha') !== -1 || nh.indexOf('ingreso') !== -1) return item.fechaIngreso || '';",
+                      "        if (nh.indexOf('estatus') !== -1 || nh.indexOf('status') !== -1) return item.status || 'ACTIVO';",
+                      "        return '';",
+                      '      });',
+                      '    }',
+                      '    if (targetRow > 1) {',
+                      '      sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);',
+                      '      SpreadsheetApp.flush();',
+                      "      return _jsonResponse({ status: 'success', ok: true, action: 'updated', row: targetRow, sheetName: sheet.getName() });",
+                      '    } else {',
+                      '      sheet.appendRow(rowValues);',
+                      '      SpreadsheetApp.flush();',
+                      "      return _jsonResponse({ status: 'success', ok: true, action: 'created', row: sheet.getLastRow(), sheetName: sheet.getName() });",
+                      '    }',
+                      '  } catch (err) {',
+                      "    return _jsonResponse({ status: 'error', ok: false, message: err.toString() });",
+                      '  } finally {',
+                      '    lock.releaseLock();',
+                      '  }',
+                      '}',
+                    ].join('\n');
                     navigator.clipboard.writeText(code);
                     setCopiedScriptCode(true);
                     setTimeout(() => setCopiedScriptCode(false), 2500);
@@ -1328,7 +1496,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                 </button>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
-                En tu Google Sheet ve a <strong>Extensiones → Apps Script</strong>, pega este código, haz clic en <strong>Implementar → Nueva implementación → Aplicación web</strong>, selecciona Ejecutar como <strong>"Yo"</strong> y Quién tiene acceso: <strong>"Cualquier persona"</strong>, y pega la URL generada arriba.
+                En tu Google Sheet ve a <strong>Extensiones → Apps Script</strong>, reemplaza todo el código por el copiado arriba, haz clic en <strong>Implementar → Gestionar implementaciones → Editar (o Nueva implementación) → Aplicación web</strong>, selecciona Ejecutar como <strong>"Yo"</strong> y Quién tiene acceso: <strong>"Cualquier persona"</strong>, y pega la URL <code className="text-emerald-300">/exec</code> arriba (y en Vercel como <code className="text-emerald-300">VITE_GOOGLE_SHEETS_SCRIPT_URL</code>).
               </p>
             </div>
           )}

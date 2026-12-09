@@ -45,6 +45,8 @@ import {
   getLinkedSpreadsheetInfo,
   setLinkedSpreadsheetInfo,
   pullRepsFromSpreadsheet,
+  pullGdsFromSpreadsheet,
+  pullCredencialesFromSpreadsheet,
   syncRepToSpreadsheet,
   deleteRepFromSpreadsheet,
   syncGdToSpreadsheet,
@@ -235,6 +237,24 @@ export default function App() {
     return rawCredenciales as CredencialDrogueria[];
   });
 
+  // Always-fresh refs to prevent stale closures in async Google Sheets handlers
+  const repsDataRef = useRef<Representante[]>(repsData);
+  const gdsDataRef = useRef<GerenteDistrito[]>(gdsData);
+  const credencialesDataRef = useRef<CredencialDrogueria[]>(credencialesData);
+  const lastSyncTimestampRef = useRef<number>(0);
+
+  useEffect(() => {
+    repsDataRef.current = repsData;
+  }, [repsData]);
+
+  useEffect(() => {
+    gdsDataRef.current = gdsData;
+  }, [gdsData]);
+
+  useEffect(() => {
+    credencialesDataRef.current = credencialesData;
+  }, [credencialesData]);
+
   // Credenciales action handlers are defined below getActiveSpreadsheet with automatic Google Sheets synchronization
 
   // App navigation state
@@ -386,7 +406,7 @@ export default function App() {
     const token = await getAccessToken();
     if (!token || token === 'local-token') return null;
     try {
-      const canonical = await getOrCreateCanonicalSpreadsheet(repsData, gdsData);
+      const canonical = await getOrCreateCanonicalSpreadsheet(repsDataRef.current, gdsDataRef.current);
       if (canonical) {
         setLinkedSheet(canonical);
         return canonical;
@@ -397,33 +417,49 @@ export default function App() {
     return null;
   };
 
+  // Determines whether a real remote write channel (Apps Script Web App or Google OAuth) is configured
+  const hasRemoteWriteAccess = async (activeSheet: LinkedSpreadsheetInfo | null): Promise<boolean> => {
+    const scriptUrl = getGoogleSheetsScriptUrl();
+    if (scriptUrl) return true;
+    if (activeSheet?.spreadsheetId && activeSheet.spreadsheetId.includes('script.google.com')) return true;
+    if (activeSheet) {
+      const token = await getAccessToken();
+      if (token && token !== 'local-token') return true;
+    }
+    return false;
+  };
+
   const handleSaveCredencial = async (savedCred: CredencialDrogueria) => {
-    setCredencialesData((prev) => {
-      const index = prev.findIndex((c) => c.id === savedCred.id);
-      let updated: CredencialDrogueria[];
-      if (index >= 0) {
-        updated = [...prev];
-        updated[index] = savedCred;
-      } else {
-        updated = [savedCred, ...prev];
-      }
-      try {
-        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving credencial to localStorage:', e);
-      }
-      return updated;
-    });
+    const prev = credencialesDataRef.current;
+    const index = prev.findIndex((c) => c.id === savedCred.id);
+    let updated: CredencialDrogueria[];
+    if (index >= 0) {
+      updated = [...prev];
+      updated[index] = savedCred;
+    } else {
+      updated = [savedCred, ...prev];
+    }
+    credencialesDataRef.current = updated;
+    setCredencialesData(updated);
+    try {
+      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Error saving credencial to localStorage:', e);
+    }
 
     const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet) {
+    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+    if (canWriteRemotely) {
+      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
-        const credRes = await syncCredencialToSpreadsheet(activeSheet.spreadsheetId, savedCred);
+        const credRes = await syncCredencialToSpreadsheet(targetId, savedCred);
+        await fetchData(activeSheet || undefined);
         setSyncToast({
           type: 'success',
-          message: credRes.action === 'created'
-            ? `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) agregada al aplicativo y a Google Sheets.`
-            : `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) actualizada en Google Sheets.`,
+          message:
+            credRes.action === 'created'
+              ? `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) agregada y sincronizada en Google Sheets.`
+              : `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) actualizada en Google Sheets.`,
         });
         return;
       } catch (err: any) {
@@ -437,35 +473,36 @@ export default function App() {
     }
 
     setSyncToast({
-      type: 'success',
-      message: credencialToEdit
-        ? `Credencial de "${savedCred.representante}" (${savedCred.drogueria}) actualizada.`
-        : `Representante "${savedCred.representante}" agregado con éxito para ${savedCred.drogueria}.`,
+      type: 'info',
+      message: `Credencial de "${savedCred.representante}" guardada solo en este navegador. Configura Google Apps Script o inicia sesión con Google para persistir en Vercel.`,
     });
   };
 
   const handleDeleteCredencial = async (credId: string) => {
-    const credToDelete = credencialesData.find((c) => c.id === credId);
-    setCredencialesData((prev) => {
-      const updated = prev.filter((c) => c.id !== credId);
-      try {
-        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving credenciales to localStorage:', e);
-      }
-      return updated;
-    });
-
+    const credToDelete = credencialesDataRef.current.find((c) => c.id === credId);
     const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet && credToDelete) {
+    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+
+    if (canWriteRemotely && credToDelete) {
+      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
         await deleteCredencialFromSpreadsheet(
-          activeSheet.spreadsheetId,
+          targetId,
           credId,
           credToDelete.drogueria,
-          credToDelete.representante,
-          credToDelete.cedula
+          credToDelete.usuario,
+          credToDelete.cedula,
+          credToDelete.representante
         );
+        const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
+        credencialesDataRef.current = updated;
+        setCredencialesData(updated);
+        try {
+          localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
+        } catch (e) {
+          console.error('Error saving credenciales to localStorage:', e);
+        }
+        await fetchData(activeSheet || undefined);
         setSyncToast({
           type: 'info',
           message: `Credencial de "${credToDelete.representante}" eliminada del aplicativo y de Google Sheets.`,
@@ -475,84 +512,101 @@ export default function App() {
         console.error('Error removing credencial from Google Sheets:', e);
         setSyncToast({
           type: 'error',
-          message: `Credencial eliminada localmente. Error en Google Sheets: ${e.message}`,
+          message: `No se pudo eliminar la credencial en Google Sheets: ${e.message}`,
         });
         return;
       }
     }
 
+    const updated = credencialesDataRef.current.filter((c) => c.id !== credId);
+    credencialesDataRef.current = updated;
+    setCredencialesData(updated);
+    try {
+      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Error saving credenciales to localStorage:', e);
+    }
+
     setSyncToast({
       type: 'info',
-      message: 'Credencial eliminada correctamente.',
+      message: 'Credencial eliminada solo en este navegador. Configura Google Apps Script o inicia sesión con Google para reflejarlo en Vercel.',
     });
   };
 
   const handleToggleCredencialStatus = async (credId: string) => {
     let updatedCred: CredencialDrogueria | null = null;
-    setCredencialesData((prev) => {
-      const updated = prev.map((c) => {
-        if (c.id === credId) {
-          const currentIsActivo = (c.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO';
-          const nextStatus = currentIsActivo ? 'Desactivar' : 'Activo';
-          updatedCred = { ...c, estatus: nextStatus };
-          return updatedCred;
-        }
-        return c;
-      });
-      try {
-        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving credenciales status to localStorage:', e);
+    const updated = credencialesDataRef.current.map((c) => {
+      if (c.id === credId) {
+        const currentIsActivo = (c.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO';
+        const nextStatus = currentIsActivo ? 'Desactivar' : 'Activo';
+        updatedCred = { ...c, estatus: nextStatus };
+        return updatedCred;
       }
-      return updated;
+      return c;
     });
+    credencialesDataRef.current = updated;
+    setCredencialesData(updated);
+    try {
+      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Error saving credenciales status to localStorage:', e);
+    }
 
     if (updatedCred) {
+      const credObj = updatedCred as CredencialDrogueria;
       const activeSheet = await getActiveSpreadsheet();
-      if (activeSheet) {
+      const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+      if (canWriteRemotely) {
+        const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
         try {
-          await syncCredencialToSpreadsheet(activeSheet.spreadsheetId, updatedCred);
+          await syncCredencialToSpreadsheet(targetId, credObj);
           setSyncToast({
-            type: (updatedCred as CredencialDrogueria).estatus === 'Activo' ? 'success' : 'info',
-            message: `Usuario "${(updatedCred as CredencialDrogueria).representante}" marcado como ${(updatedCred as CredencialDrogueria).estatus} (sincronizado en Google Sheets).`,
+            type: credObj.estatus === 'Activo' ? 'success' : 'info',
+            message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (sincronizado en Google Sheets).`,
           });
           return;
         } catch (e: any) {
           console.error('Error auto-syncing credencial status to Google Sheets:', e);
+          setSyncToast({
+            type: 'error',
+            message: `Error al actualizar estatus en Google Sheets: ${e.message}`,
+          });
+          return;
         }
       }
       setSyncToast({
-        type: (updatedCred as CredencialDrogueria).estatus === 'Activo' ? 'success' : 'info',
-        message: `Usuario "${(updatedCred as CredencialDrogueria).representante}" marcado como ${(updatedCred as CredencialDrogueria).estatus}.`,
+        type: credObj.estatus === 'Activo' ? 'success' : 'info',
+        message: `Usuario "${credObj.representante}" marcado como ${credObj.estatus} (solo local).`,
       });
     }
   };
 
   const handleBatchToggleCredencialStatus = async (credIds: string[], newStatus: 'Activo' | 'Desactivar') => {
     const affectedCreds: CredencialDrogueria[] = [];
-    setCredencialesData((prev) => {
-      const idSet = new Set(credIds);
-      const updated = prev.map((c) => {
-        if (idSet.has(c.id)) {
-          const up = { ...c, estatus: newStatus };
-          affectedCreds.push(up);
-          return up;
-        }
-        return c;
-      });
-      try {
-        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving batch credenciales status to localStorage:', e);
+    const idSet = new Set(credIds);
+    const updated = credencialesDataRef.current.map((c) => {
+      if (idSet.has(c.id)) {
+        const up = { ...c, estatus: newStatus };
+        affectedCreds.push(up);
+        return up;
       }
-      return updated;
+      return c;
     });
+    credencialesDataRef.current = updated;
+    setCredencialesData(updated);
+    try {
+      localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Error saving batch credenciales status to localStorage:', e);
+    }
 
     const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet && affectedCreds.length > 0) {
+    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+    if (canWriteRemotely && affectedCreds.length > 0) {
+      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
         for (const cred of affectedCreds) {
-          await syncCredencialToSpreadsheet(activeSheet.spreadsheetId, cred);
+          await syncCredencialToSpreadsheet(targetId, cred);
         }
         setSyncToast({
           type: 'success',
@@ -561,12 +615,17 @@ export default function App() {
         return;
       } catch (e: any) {
         console.error('Error batch syncing credenciales to Google Sheets:', e);
+        setSyncToast({
+          type: 'error',
+          message: `Error al sincronizar lote en Google Sheets: ${e.message}`,
+        });
+        return;
       }
     }
 
     setSyncToast({
-      type: 'success',
-      message: `${credIds.length} usuarios marcados como ${newStatus}.`,
+      type: 'info',
+      message: `${credIds.length} usuarios marcados como ${newStatus} (solo local).`,
     });
   };
 
@@ -666,18 +725,48 @@ export default function App() {
     if (!targetSheet || !targetSheet.spreadsheetId) return null;
     setIsPullSyncing(true);
     setSyncError(null);
+    lastSyncTimestampRef.current = Date.now();
     try {
-      const baseReps = currentRepsOverride || repsData;
-      const result = await pullRepsFromSpreadsheet(
-        targetSheet.spreadsheetId,
-        baseReps,
-        targetSheet.sheetTabName
-      );
+      const baseReps = currentRepsOverride || repsDataRef.current;
+      const [repsOutcome, gdsOutcome, credsOutcome] = await Promise.allSettled([
+        pullRepsFromSpreadsheet(targetSheet.spreadsheetId, baseReps, targetSheet.sheetTabName),
+        pullGdsFromSpreadsheet(targetSheet.spreadsheetId, gdsDataRef.current),
+        pullCredencialesFromSpreadsheet(targetSheet.spreadsheetId, credencialesDataRef.current),
+      ]);
+
+      // Apply fresh Gerentes de Distrito if available
+      if (gdsOutcome.status === 'fulfilled' && Array.isArray(gdsOutcome.value) && gdsOutcome.value.length > 0) {
+        gdsDataRef.current = gdsOutcome.value;
+        setGdsData(gdsOutcome.value);
+        try {
+          localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(gdsOutcome.value));
+        } catch (e) {
+          console.error('Error saving updated gds to localStorage:', e);
+        }
+      }
+
+      // Apply fresh Credenciales Droguerías if available
+      if (credsOutcome.status === 'fulfilled' && Array.isArray(credsOutcome.value) && credsOutcome.value.length > 0) {
+        credencialesDataRef.current = credsOutcome.value;
+        setCredencialesData(credsOutcome.value);
+        try {
+          localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(credsOutcome.value));
+        } catch (e) {
+          console.error('Error saving updated credenciales to localStorage:', e);
+        }
+      }
+
+      if (repsOutcome.status === 'rejected') {
+        throw repsOutcome.reason;
+      }
+
+      const result = repsOutcome.value;
       if (result.requiresAuth) {
         // La hoja requiere inicio de sesión con Google o permisos públicos; mantenemos los datos locales
         return null;
       }
       const sorted = sortRepsAlphabetically(normalizeRepUnits(result.updatedReps));
+      repsDataRef.current = sorted;
       setRepsData(sorted);
       try {
         localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(sorted));
@@ -693,7 +782,9 @@ export default function App() {
       setLinkedSpreadsheetInfo(updatedInfo);
       return sorted;
     } catch (err: any) {
-      console.warn('Sincronización con Google Sheets pospuesta hasta autenticación:', err?.message || err);
+      const errMsg = err?.message || String(err);
+      console.warn('Sincronización con Google Sheets pospuesta:', errMsg);
+      setSyncError(errMsg);
       return null;
     } finally {
       setIsPullSyncing(false);
@@ -725,15 +816,17 @@ export default function App() {
   };
 
   const applyLocalRepUpdate = (normalizedSavedRep: Representante): Representante[] => {
-    const index = repsData.findIndex((r) => r.id === normalizedSavedRep.id);
+    const currentReps = repsDataRef.current;
+    const index = currentReps.findIndex((r) => r.id === normalizedSavedRep.id);
     let updated: Representante[];
     if (index >= 0) {
-      updated = [...repsData];
+      updated = [...currentReps];
       updated[index] = normalizedSavedRep;
     } else {
-      updated = [normalizedSavedRep, ...repsData];
+      updated = [normalizedSavedRep, ...currentReps];
     }
     const sorted = sortRepsAlphabetically(updated);
+    repsDataRef.current = sorted;
     setRepsData(sorted);
     try {
       localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(sorted));
@@ -761,17 +854,12 @@ export default function App() {
       unidadNegocio: getMappedUnit(savedRep.unidadNegocio),
     };
 
-    const existingRep = originalRep || repsData.find((r) => r.id === normalizedSavedRep.id);
+    const existingRep = originalRep || repsDataRef.current.find((r) => r.id === normalizedSavedRep.id);
     const isEdit = Boolean(existingRep);
 
     const activeSheet = await getActiveSpreadsheet();
     const scriptUrl = getGoogleSheetsScriptUrl();
-    const token = await getAccessToken();
-    const hasRemoteWriteEndpoint = Boolean(
-      scriptUrl ||
-        (activeSheet?.spreadsheetId && activeSheet.spreadsheetId.includes('script.google.com')) ||
-        (activeSheet && token && token !== 'local-token')
-    );
+    const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
 
     if (hasRemoteWriteEndpoint) {
       setIsSavingToSheets(true);
@@ -820,7 +908,7 @@ export default function App() {
         setIsSavingToSheets(false);
       }
     } else {
-      // Modo local / hoja pública: persistir mutación y volver a ejecutar lectura fresca si hay hoja vinculada
+      // Modo local / hoja pública sin escritura remota
       saveLocalRepMutation(normalizedSavedRep, isEdit ? 'update' : 'create', existingRep, false);
       const updatedLocalReps = applyLocalRepUpdate(normalizedSavedRep);
 
@@ -830,25 +918,91 @@ export default function App() {
 
       setSyncToast({
         type: 'info',
-        message: activeSheet
-          ? `"${savedRep.nombre}" actualizado y sincronizado. Para escritura directa sin OAuth, vincula tu URL de Google Apps Script en la pestaña "Google Sheets".`
-          : `"${savedRep.nombre}" guardado y persistido localmente con éxito.`,
+        message: `"${savedRep.nombre}" guardado solo en este navegador. Para sincronizar cambios en Vercel, configura tu URL de Google Apps Script en la pestaña "Google Sheets" o en VITE_GOOGLE_SHEETS_SCRIPT_URL.`,
       });
     }
   };
 
   const handleDeleteRep = async (repId: string) => {
-    const repToDelete = repsData.find((r) => r.id === repId);
-    setRepsData((prev) => {
-      const updated = sortRepsAlphabetically(prev.filter((r) => r.id !== repId));
-      try {
-        localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving to localStorage:', e);
-      }
-      return updated;
-    });
+    const repToDelete = repsDataRef.current.find((r) => r.id === repId);
+    const activeSheet = await getActiveSpreadsheet();
+    const scriptUrl = getGoogleSheetsScriptUrl();
+    const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
 
+    if (hasRemoteWriteEndpoint && repToDelete) {
+      setIsSavingToSheets(true);
+      try {
+        const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
+        const targetTabName = activeSheet?.sheetTabName || 'Representantes';
+
+        await deleteRepFromSpreadsheet(
+          targetSpreadsheetId,
+          repId,
+          repToDelete.cedula,
+          repToDelete.nombre,
+          targetTabName
+        );
+
+        const updatedLocalReps = sortRepsAlphabetically(
+          repsDataRef.current.filter((r) => r.id !== repId)
+        );
+        repsDataRef.current = updatedLocalReps;
+        setRepsData(updatedLocalReps);
+        try {
+          localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updatedLocalReps));
+        } catch (e) {
+          console.error('Error saving to localStorage:', e);
+        }
+        setSelectedContact((current) => {
+          if (current && (current as Representante).id === repId) {
+            return null;
+          }
+          return current;
+        });
+
+        const updatedInfo: LinkedSpreadsheetInfo = {
+          spreadsheetId: targetSpreadsheetId,
+          spreadsheetUrl: activeSheet?.spreadsheetUrl || targetSpreadsheetId,
+          title: activeSheet?.title || CANONICAL_DATABASE_TITLE,
+          sheetTabName: targetTabName,
+          lastSyncedAt: new Date().toISOString(),
+        };
+        setLinkedSheet(updatedInfo);
+        setLinkedSpreadsheetInfo(updatedInfo);
+
+        // Re-ejecución inmediata (Re-fetch) con la lista local ya actualizada
+        await cargarRepresentantes(updatedInfo, updatedLocalReps);
+
+        setSyncToast({
+          type: 'info',
+          message: `"${repToDelete.nombre}" eliminado del aplicativo y de Google Sheets.`,
+        });
+      } catch (e: any) {
+        console.error('Error removing rep from Google Sheets:', e);
+        setSyncToast({
+          type: 'error',
+          message: `Error al eliminar en Google Sheets: ${e?.message || 'Error de conexión'}`,
+        });
+      } finally {
+        setIsSavingToSheets(false);
+      }
+      return;
+    }
+
+    // Modo local sin endpoint de escritura remota
+    if (repToDelete) {
+      saveLocalRepMutation(repToDelete, 'delete', repToDelete, false);
+    }
+    const updatedLocalReps = sortRepsAlphabetically(
+      repsDataRef.current.filter((r) => r.id !== repId)
+    );
+    repsDataRef.current = updatedLocalReps;
+    setRepsData(updatedLocalReps);
+    try {
+      localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updatedLocalReps));
+    } catch (e) {
+      console.error('Error saving to localStorage:', e);
+    }
     setSelectedContact((current) => {
       if (current && (current as Representante).id === repId) {
         return null;
@@ -856,39 +1010,9 @@ export default function App() {
       return current;
     });
 
-    // Sincronizar eliminación automáticamente en la misma base de datos de Google Sheets
-    const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet && repToDelete) {
-      try {
-        await deleteRepFromSpreadsheet(
-          activeSheet.spreadsheetId,
-          repId,
-          repToDelete.cedula,
-          repToDelete.nombre,
-          activeSheet.sheetTabName
-        );
-
-        // Re-ejecución inmediata (Re-fetch): Inmediatamente después de recibir respuesta exitosa del DELETE
-        await cargarRepresentantes(activeSheet);
-
-        setSyncToast({
-          type: 'info',
-          message: `"${repToDelete.nombre}" eliminado del aplicativo y de Google Sheets.`,
-        });
-        return;
-      } catch (e: any) {
-        console.error('Error removing rep from Google Sheets:', e);
-        setSyncToast({
-          type: 'error',
-          message: `Representante eliminado localmente. Error en Google Sheets: ${e.message}`,
-        });
-        return;
-      }
-    }
-
     setSyncToast({
       type: 'info',
-      message: 'Representante eliminado correctamente.',
+      message: 'Representante eliminado solo en este navegador. Configura Google Apps Script o inicia sesión con Google para sincronizar en Vercel.',
     });
   };
 
@@ -896,36 +1020,47 @@ export default function App() {
     const isCurrentlyActive = (rep.status || 'ACTIVO').toUpperCase() === 'ACTIVO';
     const newStatus = isCurrentlyActive ? 'INACTIVO' : 'ACTIVO';
     const updatedRep: Representante = { ...rep, status: newStatus };
-    setRepsData((prev) => {
-      const updated = prev.map((r) => (r.id === rep.id ? updatedRep : r));
-      try {
-        localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving reps to localStorage:', e);
-      }
-      return updated;
-    });
 
-    // Sincronizar cambio de estatus automáticamente en la misma base de datos de Google Sheets
+    const updatedLocalReps = sortRepsAlphabetically(
+      repsDataRef.current.map((r) => (r.id === rep.id ? updatedRep : r))
+    );
+    repsDataRef.current = updatedLocalReps;
+    setRepsData(updatedLocalReps);
+    try {
+      localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updatedLocalReps));
+    } catch (e) {
+      console.error('Error saving reps to localStorage:', e);
+    }
+
     const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet) {
+    const scriptUrl = getGoogleSheetsScriptUrl();
+    const hasRemoteWriteEndpoint = await hasRemoteWriteAccess(activeSheet);
+
+    if (hasRemoteWriteEndpoint) {
       try {
-        await syncRepToSpreadsheet(activeSheet.spreadsheetId, updatedRep, activeSheet.sheetTabName);
-        // Re-ejecución inmediata (Re-fetch)
-        await cargarRepresentantes(activeSheet);
+        const targetSpreadsheetId = activeSheet?.spreadsheetId || scriptUrl;
+        const targetTabName = activeSheet?.sheetTabName || 'Representantes';
+        await syncRepToSpreadsheet(targetSpreadsheetId, updatedRep, targetTabName, rep, true);
+        await cargarRepresentantes(activeSheet || undefined, updatedLocalReps);
         setSyncToast({
           type: newStatus === 'ACTIVO' ? 'success' : 'info',
           message: `"${rep.nombre}" ahora está ${newStatus} (sincronizado en Google Sheets).`,
         });
         return;
-      } catch (e) {
+      } catch (e: any) {
         console.error('Error auto-syncing status to Google Sheets:', e);
+        setSyncToast({
+          type: 'error',
+          message: `Error al sincronizar estatus en Google Sheets: ${e?.message || 'Error de conexión'}`,
+        });
+        return;
       }
     }
 
+    saveLocalRepMutation(updatedRep, 'update', rep, false);
     setSyncToast({
       type: newStatus === 'ACTIVO' ? 'success' : 'info',
-      message: `Representante "${rep.nombre}" ahora está ${newStatus === 'ACTIVO' ? 'ACTIVO' : 'INACTIVO'}.`,
+      message: `Representante "${rep.nombre}" marcado como ${newStatus} (solo local).`,
     });
   };
 
@@ -947,13 +1082,13 @@ export default function App() {
     updateAssignedReps: boolean,
     originalName?: string
   ) => {
-    let newGds: GerenteDistrito[];
-    const exists = gdsData.some((g) => g.id === updatedGd.id);
-    if (exists) {
-      newGds = gdsData.map((g) => (g.id === updatedGd.id ? updatedGd : g));
-    } else {
-      newGds = [...gdsData, updatedGd];
-    }
+    const currentGds = gdsDataRef.current;
+    const exists = currentGds.some((g) => g.id === updatedGd.id);
+    const newGds = exists
+      ? currentGds.map((g) => (g.id === updatedGd.id ? updatedGd : g))
+      : [...currentGds, updatedGd];
+
+    gdsDataRef.current = newGds;
     setGdsData(newGds);
     try {
       localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(newGds));
@@ -963,9 +1098,9 @@ export default function App() {
 
     // Cascade update to matching representatives if name changed
     let updatedRepsCount = 0;
-    let updatedRepsList: Representante[] = [];
+    let updatedRepsList: Representante[] = repsDataRef.current;
     if (originalName && updateAssignedReps && originalName.toUpperCase() !== updatedGd.nombre.toUpperCase()) {
-      updatedRepsList = repsData.map((rep) => {
+      updatedRepsList = repsDataRef.current.map((rep) => {
         if (matchGerenteOrCoord(rep.gerenteDistrito, originalName)) {
           updatedRepsCount++;
           return { ...rep, gerenteDistrito: updatedGd.nombre };
@@ -973,6 +1108,7 @@ export default function App() {
         return rep;
       });
       if (updatedRepsCount > 0) {
+        repsDataRef.current = updatedRepsList;
         setRepsData(updatedRepsList);
         try {
           localStorage.setItem(STORAGE_REPS_KEY, JSON.stringify(updatedRepsList));
@@ -991,22 +1127,25 @@ export default function App() {
     });
 
     const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet) {
+    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+    if (canWriteRemotely) {
+      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
-        const gdRes = await syncGdToSpreadsheet(activeSheet.spreadsheetId, updatedGd);
+        const gdRes = await syncGdToSpreadsheet(targetId, updatedGd, undefined, originalName);
         if (updatedRepsCount > 0) {
-          // Sync cascaded reps to Google Sheets in background
-          for (const rep of updatedRepsList) {
-            if (matchGerenteOrCoord(rep.gerenteDistrito, updatedGd.nombre)) {
-              syncRepToSpreadsheet(activeSheet.spreadsheetId, rep, activeSheet.sheetTabName).catch(console.warn);
-            }
-          }
+          await Promise.allSettled(
+            updatedRepsList
+              .filter((rep) => matchGerenteOrCoord(rep.gerenteDistrito, updatedGd.nombre))
+              .map((rep) => syncRepToSpreadsheet(targetId, rep, activeSheet?.sheetTabName, rep, true))
+          );
         }
+        await cargarRepresentantes(activeSheet || undefined, updatedRepsList);
         setSyncToast({
           type: 'success',
-          message: gdRes.action === 'created'
-            ? `Líder "${updatedGd.nombre}" agregado al aplicativo y a Google Sheets.`
-            : `Líder "${updatedGd.nombre}" actualizado en el aplicativo y en Google Sheets.`,
+          message:
+            gdRes.action === 'created'
+              ? `Líder "${updatedGd.nombre}" agregado al aplicativo y a Google Sheets.`
+              : `Líder "${updatedGd.nombre}" actualizado en el aplicativo y en Google Sheets.`,
         });
         return;
       } catch (e: any) {
@@ -1020,16 +1159,52 @@ export default function App() {
     }
 
     setSyncToast({
-      type: 'success',
-      message: updatedRepsCount > 0
-        ? `Líder "${updatedGd.nombre}" guardado y sincronizado en ${updatedRepsCount} representantes.`
-        : `Líder "${updatedGd.nombre}" guardado con éxito.`,
+      type: 'info',
+      message: `Líder "${updatedGd.nombre}" guardado solo en este navegador. Configura Google Apps Script o inicia sesión con Google para persistir en Vercel.`,
     });
   };
 
   const handleDeleteGd = async (gdId: string) => {
-    const gdToDelete = gdsData.find((g) => g.id === gdId);
-    const updated = gdsData.filter((g) => g.id !== gdId);
+    const gdToDelete = gdsDataRef.current.find((g) => g.id === gdId);
+    const activeSheet = await getActiveSpreadsheet();
+    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+
+    if (canWriteRemotely && gdToDelete) {
+      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
+      try {
+        await deleteGdFromSpreadsheet(targetId, gdId, gdToDelete.cedula, gdToDelete.nombre);
+        const updated = gdsDataRef.current.filter((g) => g.id !== gdId);
+        gdsDataRef.current = updated;
+        setGdsData(updated);
+        try {
+          localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(updated));
+        } catch (e) {
+          console.error('Error deleting gd from localStorage:', e);
+        }
+        setSelectedContact((current) => {
+          if (current && (current as GerenteDistrito).id === gdId) {
+            return null;
+          }
+          return current;
+        });
+        await cargarRepresentantes(activeSheet || undefined);
+        setSyncToast({
+          type: 'info',
+          message: `Líder "${gdToDelete.nombre}" eliminado del aplicativo y de Google Sheets.`,
+        });
+        return;
+      } catch (e: any) {
+        console.error('Error deleting GD from Google Sheets:', e);
+        setSyncToast({
+          type: 'error',
+          message: `No se pudo eliminar el líder en Google Sheets: ${e.message}`,
+        });
+        return;
+      }
+    }
+
+    const updated = gdsDataRef.current.filter((g) => g.id !== gdId);
+    gdsDataRef.current = updated;
     setGdsData(updated);
     try {
       localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(updated));
@@ -1043,33 +1218,9 @@ export default function App() {
       return current;
     });
 
-    const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet && gdToDelete) {
-      try {
-        await deleteGdFromSpreadsheet(
-          activeSheet.spreadsheetId,
-          gdId,
-          gdToDelete.cedula,
-          gdToDelete.nombre
-        );
-        setSyncToast({
-          type: 'info',
-          message: `Líder "${gdToDelete.nombre}" eliminado del aplicativo y de Google Sheets.`,
-        });
-        return;
-      } catch (e: any) {
-        console.error('Error deleting GD from Google Sheets:', e);
-        setSyncToast({
-          type: 'error',
-          message: `Líder eliminado localmente. Error en Google Sheets: ${e.message}`,
-        });
-        return;
-      }
-    }
-
     setSyncToast({
       type: 'info',
-      message: 'Líder eliminado correctamente.',
+      message: 'Líder eliminado solo en este navegador. Configura Google Apps Script o inicia sesión con Google para sincronizar en Vercel.',
     });
   };
 
@@ -1077,20 +1228,22 @@ export default function App() {
     const isCurrentlyActive = (gd.status || 'ACTIVO').toUpperCase() === 'ACTIVO';
     const newStatus = isCurrentlyActive ? 'INACTIVO' : 'ACTIVO';
     const updatedGd: GerenteDistrito = { ...gd, status: newStatus };
-    setGdsData((prev) => {
-      const updated = prev.map((g) => (g.id === gd.id ? updatedGd : g));
-      try {
-        localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Error saving gds to localStorage:', e);
-      }
-      return updated;
-    });
+    const updated = gdsDataRef.current.map((g) => (g.id === gd.id ? updatedGd : g));
+    gdsDataRef.current = updated;
+    setGdsData(updated);
+    try {
+      localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Error saving gds to localStorage:', e);
+    }
 
     const activeSheet = await getActiveSpreadsheet();
-    if (activeSheet) {
+    const canWriteRemotely = await hasRemoteWriteAccess(activeSheet);
+    if (canWriteRemotely) {
+      const targetId = activeSheet?.spreadsheetId || getGoogleSheetsScriptUrl();
       try {
-        await syncGdToSpreadsheet(activeSheet.spreadsheetId, updatedGd);
+        await syncGdToSpreadsheet(targetId, updatedGd);
+        await cargarRepresentantes(activeSheet || undefined);
         setSyncToast({
           type: newStatus === 'ACTIVO' ? 'success' : 'info',
           message: `Líder "${gd.nombre}" ahora está ${newStatus} (sincronizado en Google Sheets).`,
@@ -1098,12 +1251,17 @@ export default function App() {
         return;
       } catch (e: any) {
         console.error('Error syncing GD status to Google Sheets:', e);
+        setSyncToast({
+          type: 'error',
+          message: `Error al sincronizar estatus del líder: ${e.message}`,
+        });
+        return;
       }
     }
 
     setSyncToast({
       type: newStatus === 'ACTIVO' ? 'success' : 'info',
-      message: `Líder "${gd.nombre}" ahora está ${newStatus === 'ACTIVO' ? 'ACTIVO' : 'INACTIVO'}.`,
+      message: `Líder "${gd.nombre}" marcado como ${newStatus} (solo local).`,
     });
   };
 
@@ -1243,26 +1401,37 @@ export default function App() {
     }
   }, [user, linkedSheet]);
 
-  // 2. Periodic background auto-sync every 2.5 minutes
+  // 2. Periodic background auto-sync every 2 minutes (works with Apps Script, public sheet, or OAuth)
   useEffect(() => {
-    if (!linkedSheet || !user) return;
+    const hasSource = Boolean(linkedSheet?.spreadsheetId || getGoogleSheetsScriptUrl());
+    if (!hasSource) return;
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        handlePullSync(true, linkedSheet);
+        handlePullSync(true, linkedSheet || undefined);
       }
-    }, 150000);
+    }, 120000);
     return () => clearInterval(interval);
   }, [linkedSheet, user]);
 
-  // 3. Auto-sync on window focus (e.g. user returning from editing the Google Sheet tab)
+  // 3. Auto-sync on window focus or tab becoming visible (throttled to avoid duplicate requests)
   useEffect(() => {
-    const handleFocus = () => {
-      if (linkedSheet && user) {
-        handlePullSync(true, linkedSheet);
+    const triggerFreshSync = () => {
+      const hasSource = Boolean(linkedSheet?.spreadsheetId || getGoogleSheetsScriptUrl());
+      if (!hasSource) return;
+      if (Date.now() - lastSyncTimestampRef.current < 5000) return;
+      handlePullSync(true, linkedSheet || undefined);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerFreshSync();
       }
     };
-    window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
+    window.addEventListener('focus', triggerFreshSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', triggerFreshSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [linkedSheet, user]);
 
   // Contabilizar ÚNICAMENTE representantes y líderes activos
