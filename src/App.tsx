@@ -161,7 +161,7 @@ export const sortRepsAlphabetically = (reps: Representante[]): Representante[] =
   );
 };
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const STORAGE_REPS_KEY = 'calox_reps_data_v2';
 const STORAGE_GDS_KEY = 'calox_gds_data_v2';
 const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';

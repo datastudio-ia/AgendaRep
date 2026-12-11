@@ -79,10 +79,10 @@ export const MetricStrip: React.FC<MetricStripProps> = ({
                   {metric.icon}
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] sm:text-[13px] font-medium text-slate-500 leading-snug truncate">
+                  <span className="text-[0.6875rem] sm:text-[0.8125rem] font-medium text-slate-500 leading-snug truncate">
                     {metric.label}
                   </span>
-                  <span className="text-lg sm:text-[22px] font-bold text-[#1A1A1E] tracking-tight leading-tight tabular-nums">
+                  <span className="text-lg sm:text-[1.375rem] font-bold text-[#1A1A1E] tracking-tight leading-tight tabular-nums">
                     {metric.value}
                   </span>
                 </div>
@@ -148,10 +148,10 @@ export const MetricStrip: React.FC<MetricStripProps> = ({
                 {metric.icon}
               </div>
               <div className="flex flex-col min-w-0">
-                <span className="text-[11px] sm:text-[13px] font-medium text-slate-500 leading-snug whitespace-nowrap truncate">
+                <span className="text-[0.6875rem] sm:text-[0.8125rem] font-medium text-slate-500 leading-snug whitespace-nowrap truncate">
                   {metric.label}
                 </span>
-                <span className="text-lg sm:text-[22px] font-bold text-[#1A1A1E] tracking-tight leading-tight tabular-nums">
+                <span className="text-lg sm:text-[1.375rem] font-bold text-[#1A1A1E] tracking-tight leading-tight tabular-nums">
                   {metric.value}
                 </span>
               </div>
