@@ -13,6 +13,8 @@ import {
   Lock,
   Unlock,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   getWhatsAppUrl,
@@ -20,6 +22,7 @@ import {
   downloadVCard,
 } from '../utils/phoneUtils';
 import { getMappedUnit } from '../App';
+import { useDirectoryColumns } from '../hooks/useDirectoryColumns';
 
 interface RepresentantesListProps {
   reps: Representante[];
@@ -43,6 +46,13 @@ export const RepresentantesList: React.FC<RepresentantesListProps> = ({
   onToggleStatus,
 }) => {
   const [repToDelete, setRepToDelete] = useState<Representante | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const gridColumns = useDirectoryColumns();
+
+  const initialVisibleCount = viewMode === 'table' ? 3 : gridColumns * 3;
+  const hasMoreContacts = reps.length > initialVisibleCount;
+  const visibleReps = isExpanded || !hasMoreContacts ? reps : reps.slice(0, initialVisibleCount);
+  const remainingCount = Math.max(0, reps.length - initialVisibleCount);
 
   useEffect(() => {
     if (!repToDelete) return;
@@ -92,25 +102,58 @@ export const RepresentantesList: React.FC<RepresentantesListProps> = ({
     );
   };
 
+  const renderExpandButton = () => {
+    if (!hasMoreContacts) return null;
+
+    return (
+      <div className="mt-4 flex flex-col items-center justify-center gap-2 w-full">
+        <button
+          type="button"
+          onClick={() => setIsExpanded((prev) => !prev)}
+          aria-expanded={isExpanded}
+          className="group w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-2xl sm:rounded-full bg-white hover:bg-[#F8F4F2] border border-[#EAE5E1] hover:border-theme-primary text-xs sm:text-sm font-bold text-[#1A1A1E] hover:text-theme-primary shadow-2xs transition-all cursor-pointer"
+        >
+          <span>
+            {isExpanded
+              ? 'Ocultar resto de contactos'
+              : `Desplegar resto de contactos (+${remainingCount})`}
+          </span>
+          <span className="w-6 h-6 rounded-full bg-theme-10 text-theme-primary flex items-center justify-center group-hover:bg-theme-primary group-hover:text-white transition-colors shrink-0">
+            {isExpanded ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </span>
+        </button>
+        <p className="text-[11px] font-medium text-slate-500">
+          Mostrando <span className="font-bold text-[#1A1A1E]">{visibleReps.length}</span> de{' '}
+          <span className="font-bold text-[#1A1A1E]">{reps.length}</span> contactos
+        </p>
+      </div>
+    );
+  };
+
   if (viewMode === 'table') {
     return (
-      <div className="bg-white rounded-2xl border border-[#EAE5E1] overflow-hidden shadow-2xs w-full max-w-full">
-        <div className="w-full max-w-full overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#F8F4F2] border-b border-[#EAE5E1] text-[#1A1A1E] font-bold uppercase tracking-wider text-[11px]">
-              <tr>
-                <th className="py-2.5 px-3">Representante</th>
-                <th className="py-2.5 px-3">Cédula</th>
-                <th className="py-2.5 px-3">Ubicación</th>
-                <th className="py-2.5 px-3">Región</th>
-                <th className="py-2.5 px-3">Unidad de Negocio</th>
-                <th className="py-2.5 px-3">Gerente de Distrito</th>
-                <th className="py-2.5 px-3">Contacto</th>
-                <th className="py-2.5 px-3 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EAE5E1] text-slate-700">
-              {reps.map((rep) => {
+      <>
+        <div className="bg-white rounded-2xl border border-[#EAE5E1] overflow-hidden shadow-2xs w-full max-w-full">
+          <div className="w-full max-w-full overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#F8F4F2] border-b border-[#EAE5E1] text-[#1A1A1E] font-bold uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th className="py-2.5 px-3">Representante</th>
+                  <th className="py-2.5 px-3">Cédula</th>
+                  <th className="py-2.5 px-3">Ubicación</th>
+                  <th className="py-2.5 px-3">Región</th>
+                  <th className="py-2.5 px-3">Unidad de Negocio</th>
+                  <th className="py-2.5 px-3">Gerente de Distrito</th>
+                  <th className="py-2.5 px-3">Contacto</th>
+                  <th className="py-2.5 px-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EAE5E1] text-slate-700">
+                {visibleReps.map((rep) => {
                 const isComercial = isRepComercial(rep);
                 return (
                   <tr
@@ -274,7 +317,53 @@ export const RepresentantesList: React.FC<RepresentantesListProps> = ({
             </tbody>
           </table>
         </div>
-      </div>
+        </div>
+        {renderExpandButton()}
+
+        {/* Confirmation Modal to safely delete representative */}
+        {repToDelete && (
+          <div
+            className="fixed inset-0 z-50 overflow-hidden overscroll-none flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={() => setRepToDelete(null)}
+          >
+            <div
+              className="bg-white rounded-3xl p-6 max-w-sm w-full border border-rose-100 shadow-2xl overscroll-contain animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3 border border-rose-100">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-black text-[#1A1A1E] text-center">
+                ¿Eliminar representante?
+              </h3>
+              <p className="text-xs text-slate-500 text-center mt-2 leading-relaxed">
+                ¿Estás seguro de que deseas eliminar a <strong className="text-[#1A1A1E]">{repToDelete.nombre}</strong> de la agenda? Esta acción removerá su ficha y actualizará todas las estadísticas.
+              </p>
+              <div className="mt-5 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setRepToDelete(null)}
+                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs transition-colors cursor-pointer text-center"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onDeleteRep) {
+                      onDeleteRep(repToDelete.id);
+                    }
+                    setRepToDelete(null);
+                  }}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-all shadow-xs cursor-pointer text-center"
+                >
+                  Sí, eliminar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -282,7 +371,7 @@ export const RepresentantesList: React.FC<RepresentantesListProps> = ({
   return (
     <>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 w-full max-w-full">
-        {reps.map((rep) => {
+        {visibleReps.map((rep) => {
           const isActive = isRepActive(rep);
           const isComercial = isRepComercial(rep);
           const initials = rep.nombre
@@ -496,6 +585,8 @@ export const RepresentantesList: React.FC<RepresentantesListProps> = ({
           );
         })}
       </div>
+
+      {renderExpandButton()}
 
       {/* Confirmation Modal to safely delete representative */}
       {repToDelete && (

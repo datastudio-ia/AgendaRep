@@ -161,6 +161,7 @@ export const sortRepsAlphabetically = (reps: Representante[]): Representante[] =
   );
 };
 
+const APP_VERSION = '1.0.0';
 const STORAGE_REPS_KEY = 'calox_reps_data_v2';
 const STORAGE_GDS_KEY = 'calox_gds_data_v2';
 const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';
@@ -2206,6 +2207,22 @@ export default function App() {
           ) : null
         ))}
       </main>
+
+      {/* 5. Footer con versión de la app y desarrollador */}
+      <footer className="w-full border-t border-[#EAE5E1] bg-white/80 backdrop-blur-xs mt-auto">
+        <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-slate-500">
+          <div className="flex items-center gap-2 font-semibold text-[#1A1A1E]">
+            <span>Agenda Farma</span>
+            <span className="text-slate-300">·</span>
+            <span className="font-mono text-[11px] font-bold text-theme-primary bg-theme-10 px-2 py-0.5 rounded-md">
+              v{APP_VERSION}
+            </span>
+          </div>
+          <div className="font-medium text-slate-500">
+            Dev: <span className="font-bold text-[#1A1A1E]">Gabriel Navas</span>
+          </div>
+        </div>
+      </footer>
 
       {/* 6. Contact Detail Modal */}
       {selectedContact && (

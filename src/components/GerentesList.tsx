@@ -16,12 +16,15 @@ import {
   MapPin,
   Lock,
   Unlock,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   getWhatsAppUrl,
   getTelUrl,
   downloadVCard,
 } from '../utils/phoneUtils';
+import { useDirectoryColumns } from '../hooks/useDirectoryColumns';
 
 interface GerentesListProps {
   gds: GerenteDistrito[];
@@ -70,6 +73,9 @@ export const GerentesList: React.FC<GerentesListProps> = ({
   const countGerentes = gds.filter((g) => g.cargo.toUpperCase().includes('GERENTE') && (g.status || 'ACTIVO').toUpperCase() === 'ACTIVO').length;
   const countCoordinadores = gds.filter((g) => g.cargo.toUpperCase().includes('COORDINADOR') && (g.status || 'ACTIVO').toUpperCase() === 'ACTIVO').length;
 
+  const [isExpanded, setIsExpanded] = React.useState(false);
+  const gridColumns = useDirectoryColumns();
+
   const displayedGds = React.useMemo(() => {
     if (currentRole === 'gerentes') {
       return gds.filter((g) => g.cargo.toUpperCase().includes('GERENTE'));
@@ -79,6 +85,11 @@ export const GerentesList: React.FC<GerentesListProps> = ({
     }
     return gds;
   }, [gds, currentRole]);
+
+  const initialVisibleCount = viewMode === 'table' ? 3 : gridColumns * 3;
+  const hasMoreContacts = displayedGds.length > initialVisibleCount;
+  const visibleGds = isExpanded || !hasMoreContacts ? displayedGds : displayedGds.slice(0, initialVisibleCount);
+  const remainingCount = Math.max(0, displayedGds.length - initialVisibleCount);
 
   if (gds.length === 0) {
     return (
@@ -255,7 +266,7 @@ export const GerentesList: React.FC<GerentesListProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EAE5E1] text-slate-700">
-                {displayedGds.map((gd) => {
+                {visibleGds.map((gd) => {
                   const count = teamCounts[gd.nombre.trim()] || 0;
                   const isVacant = gd.nombre.includes('VACANTE') || gd.status === 'INACTIVO';
 
@@ -426,7 +437,7 @@ export const GerentesList: React.FC<GerentesListProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 w-full max-w-full">
-          {displayedGds.map((gd) => {
+          {visibleGds.map((gd) => {
             const count = teamCounts[gd.nombre.trim()] || 0;
             const isVacant = gd.nombre.includes('VACANTE') || gd.status === 'INACTIVO';
 
@@ -632,6 +643,34 @@ export const GerentesList: React.FC<GerentesListProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {hasMoreContacts && (
+        <div className="mt-1 flex flex-col items-center justify-center gap-2 w-full">
+          <button
+            type="button"
+            onClick={() => setIsExpanded((prev) => !prev)}
+            aria-expanded={isExpanded}
+            className="group w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-2xl sm:rounded-full bg-white hover:bg-[#F8F4F2] border border-[#EAE5E1] hover:border-theme-primary text-xs sm:text-sm font-bold text-[#1A1A1E] hover:text-theme-primary shadow-2xs transition-all cursor-pointer"
+          >
+            <span>
+              {isExpanded
+                ? 'Ocultar resto de contactos'
+                : `Desplegar resto de contactos (+${remainingCount})`}
+            </span>
+            <span className="w-6 h-6 rounded-full bg-theme-10 text-theme-primary flex items-center justify-center group-hover:bg-theme-primary group-hover:text-white transition-colors shrink-0">
+              {isExpanded ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </span>
+          </button>
+          <p className="text-[11px] font-medium text-slate-500">
+            Mostrando <span className="font-bold text-[#1A1A1E]">{visibleGds.length}</span> de{' '}
+            <span className="font-bold text-[#1A1A1E]">{displayedGds.length}</span> contactos
+          </p>
         </div>
       )}
 
