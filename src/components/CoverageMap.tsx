@@ -388,7 +388,7 @@ interface EnrichedState extends VenezuelaStatePath {
 interface VenezuelaVectorMapProps {
   enrichedStates: EnrichedState[];
   selectedStateId: string | null;
-  selectedRegionFilter: string | null;
+  selectedRegionFilters: string[];
   onSelectState: (stateId: string | null) => void;
 }
 
@@ -619,14 +619,14 @@ interface MemoizedSvgCanvasProps {
   orderedStates: EnrichedState[];
   activePinStates: EnrichedState[];
   selectedStateId: string | null;
-  selectedRegionFilter: string | null;
+  selectedRegionFilters: string[];
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
 }
 
 // El lienzo SVG nunca se re-renderiza cuando cambia hoveredStateId (cero mutaciones SVG en hover)
 const MemoizedSvgCanvas: React.FC<MemoizedSvgCanvasProps> = React.memo(
-  ({ orderedStates, activePinStates, selectedStateId, selectedRegionFilter, onSelect, onHover }) => (
+  ({ orderedStates, activePinStates, selectedStateId, selectedRegionFilters, onSelect, onHover }) => (
     <svg
       viewBox="25 32 950 825"
       className="w-full h-full"
@@ -642,7 +642,10 @@ const MemoizedSvgCanvas: React.FC<MemoizedSvgCanvasProps> = React.memo(
             key={st.id}
             st={st}
             isSelected={selectedStateId === st.id}
-            isRegionFilteredOut={selectedRegionFilter !== null && st.region !== selectedRegionFilter}
+            isRegionFilteredOut={
+              selectedRegionFilters.length > 0 &&
+              (!st.region || !selectedRegionFilters.includes(st.region))
+            }
             onSelect={onSelect}
             onHover={onHover}
           />
@@ -656,7 +659,10 @@ const MemoizedSvgCanvas: React.FC<MemoizedSvgCanvasProps> = React.memo(
             key={`pin-${st.id}`}
             st={st}
             isSelected={selectedStateId === st.id}
-            isRegionFilteredOut={selectedRegionFilter !== null && st.region !== selectedRegionFilter}
+            isRegionFilteredOut={
+              selectedRegionFilters.length > 0 &&
+              (!st.region || !selectedRegionFilters.includes(st.region))
+            }
           />
         ))}
       </g>
@@ -665,7 +671,7 @@ const MemoizedSvgCanvas: React.FC<MemoizedSvgCanvasProps> = React.memo(
 );
 
 const VenezuelaVectorMap: React.FC<VenezuelaVectorMapProps> = React.memo(
-  ({ enrichedStates, selectedStateId, selectedRegionFilter, onSelectState }) => {
+  ({ enrichedStates, selectedStateId, selectedRegionFilters, onSelectState }) => {
     const [hoveredStateId, setHoveredStateId] = useState<string | null>(null);
 
     // Ordenar capas para que los estados activos (con borde blanco nítido) siempre se dibujen encima de los inactivos
@@ -712,7 +718,7 @@ const VenezuelaVectorMap: React.FC<VenezuelaVectorMapProps> = React.memo(
           orderedStates={orderedStates}
           activePinStates={activePinStates}
           selectedStateId={selectedStateId}
-          selectedRegionFilter={selectedRegionFilter}
+          selectedRegionFilters={selectedRegionFilters}
           onSelect={handlePolygonSelect}
           onHover={handlePolygonHover}
         />
@@ -831,33 +837,33 @@ interface RegionStatItem extends RegionConfig {
 interface MapHeaderControlsProps {
   regionStats: RegionStatItem[];
   unitFilterStats: { totalScoped: number; items: UnitCountItem[] };
-  selectedRegionFilter: string | null;
-  selectedUnitFilter: string | null;
+  selectedRegionFilters: string[];
+  selectedUnitFilters: string[];
   selectedStateId: string | null;
   activeStateName: string | null;
   repFilterType: 'all' | 'comercial' | 'medica';
   totalRepsCovered: number;
   totalActiveRepsCount: number;
-  onSelectRegion: (code: string | null) => void;
-  onSelectUnit: (unit: string | null) => void;
+  onToggleRegion: (code: string | null) => void;
+  onToggleUnit: (unit: string | null) => void;
   onResetAll: () => void;
   onCloseStateSelection: () => void;
 }
 
-// Subcomponente aislado para los menús desplegables Region y Linea: abrir/cerrar menús es instantáneo (<0.5ms) sin re-renderizar el mapa
+// Subcomponente aislado para los menús desplegables Region y Linea (selección múltiple): abrir/cerrar menús es instantáneo (<0.5ms) sin re-renderizar el mapa
 const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
   ({
     regionStats,
     unitFilterStats,
-    selectedRegionFilter,
-    selectedUnitFilter,
+    selectedRegionFilters,
+    selectedUnitFilters,
     selectedStateId,
     activeStateName,
     repFilterType,
     totalRepsCovered,
     totalActiveRepsCount,
-    onSelectRegion,
-    onSelectUnit,
+    onToggleRegion,
+    onToggleUnit,
     onResetAll,
     onCloseStateSelection,
   }) => {
@@ -877,64 +883,88 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
       };
     }, [openMenu]);
 
-    const activeRegionObj = useMemo(
-      () => (selectedRegionFilter ? regionStats.find((r) => r.code === selectedRegionFilter) || null : null),
-      [selectedRegionFilter, regionStats]
+    const selectedRegionObjs = useMemo(
+      () => regionStats.filter((r) => selectedRegionFilters.includes(r.code)),
+      [selectedRegionFilters, regionStats]
+    );
+    const singleRegionObj = selectedRegionObjs.length === 1 ? selectedRegionObjs[0] : null;
+    const selectedRegionsTotalReps = useMemo(
+      () => selectedRegionObjs.reduce((sum, r) => sum + r.totalReps, 0),
+      [selectedRegionObjs]
     );
 
-    const activeUnitObj = useMemo(
-      () => (selectedUnitFilter ? unitFilterStats.items.find((u) => u.unit === selectedUnitFilter) || null : null),
-      [selectedUnitFilter, unitFilterStats]
+    const selectedUnitObjs = useMemo(
+      () => unitFilterStats.items.filter((u) => selectedUnitFilters.includes(u.unit)),
+      [selectedUnitFilters, unitFilterStats]
     );
+    const selectedUnitsTotalCount = useMemo(
+      () => selectedUnitObjs.reduce((sum, u) => sum + u.count, 0),
+      [selectedUnitObjs]
+    );
+    const isOnlyComercialSelected =
+      selectedUnitFilters.length === 1 && selectedUnitFilters[0] === 'COMERCIAL';
 
     return (
       <div ref={controlsRef} className="flex flex-wrap items-center gap-2">
-        {/* 1. Botón integrado: Region */}
+        {/* 1. Botón integrado multi-selección: Region */}
         <div className="relative">
           <button
             type="button"
             onClick={() => setOpenMenu((prev) => (prev === 'region' ? null : 'region'))}
             className={`px-3.5 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 border shadow-2xs select-none ${
-              activeRegionObj
-                ? 'text-white shadow-xs'
+              selectedRegionFilters.length > 0
+                ? singleRegionObj
+                  ? 'text-white shadow-xs'
+                  : 'bg-[#0850FD] text-white border-[#0850FD] shadow-xs'
                 : 'bg-[#F8F4F2] text-slate-700 hover:bg-slate-200/80 border-[#EAE5E1]'
             }`}
             style={{
-              backgroundColor: activeRegionObj ? activeRegionObj.color : undefined,
-              borderColor: activeRegionObj ? activeRegionObj.color : undefined,
-              color: activeRegionObj && activeRegionObj.color === '#FEF800' ? '#0F172A' : undefined,
+              backgroundColor: singleRegionObj ? singleRegionObj.color : undefined,
+              borderColor: singleRegionObj ? singleRegionObj.color : undefined,
+              color:
+                singleRegionObj && singleRegionObj.color === '#FEF800' ? '#0F172A' : undefined,
             }}
-            title="Filtrar por Región en el mapa"
+            title="Filtrar por una o más Regiones en el mapa"
           >
-            {activeRegionObj ? (
+            {singleRegionObj ? (
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
-                style={{ backgroundColor: activeRegionObj.color }}
+                style={{ backgroundColor: singleRegionObj.color }}
               />
             ) : (
-              <MapPin className="w-3.5 h-3.5 text-[#0850FD]" />
+              <MapPin
+                className={`w-3.5 h-3.5 ${
+                  selectedRegionFilters.length > 0 ? 'text-white' : 'text-[#0850FD]'
+                }`}
+              />
             )}
-            <span>{activeRegionObj ? `Region: ${activeRegionObj.name}` : 'Region'}</span>
+            <span>
+              {singleRegionObj
+                ? `Region: ${singleRegionObj.name}`
+                : selectedRegionFilters.length > 1
+                ? `Regiones (${selectedRegionFilters.length})`
+                : 'Region'}
+            </span>
             <span
               className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black ${
-                activeRegionObj
-                  ? activeRegionObj.color === '#FEF800'
+                selectedRegionFilters.length > 0
+                  ? singleRegionObj && singleRegionObj.color === '#FEF800'
                     ? 'bg-slate-900/15 text-slate-950'
                     : 'bg-white/25 text-white'
                   : 'bg-slate-200/80 text-slate-700'
               }`}
             >
-              {activeRegionObj ? activeRegionObj.totalReps : totalRepsCovered}
+              {selectedRegionFilters.length > 0 ? selectedRegionsTotalReps : totalRepsCovered}
             </span>
-            {activeRegionObj ? (
+            {selectedRegionFilters.length > 0 ? (
               <span
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectRegion(null);
+                  onToggleRegion(null);
                   setOpenMenu(null);
                 }}
                 className="hover:bg-black/15 rounded-full p-0.5 transition-colors ml-0.5"
-                title="Quitar filtro de región"
+                title="Quitar filtro de regiones"
               >
                 <X className="w-3 h-3" />
               </span>
@@ -948,21 +978,18 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
           </button>
 
           {openMenu === 'region' && (
-            <div className="absolute left-0 sm:right-0 sm:left-auto mt-2 w-64 bg-white rounded-2xl border border-[#EAE5E1] shadow-xl z-50 py-2">
+            <div className="absolute left-0 sm:right-0 sm:left-auto mt-2 w-68 bg-white rounded-2xl border border-[#EAE5E1] shadow-xl z-50 py-2">
               <div className="flex items-center justify-between px-3.5 pb-2 mb-1 border-b border-[#EAE5E1] text-[11px]">
                 <span className="font-extrabold text-slate-400 uppercase tracking-wider">
-                  Regiones
+                  Regiones (Múltiple)
                 </span>
-                {selectedRegionFilter && (
+                {selectedRegionFilters.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onSelectRegion(null);
-                      setOpenMenu(null);
-                    }}
+                    onClick={() => onToggleRegion(null)}
                     className="text-[#0850FD] hover:underline font-bold cursor-pointer"
                   >
-                    Ver todas
+                    Limpiar ({selectedRegionFilters.length})
                   </button>
                 )}
               </div>
@@ -970,12 +997,9 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
               <div className="max-h-72 overflow-y-auto px-1.5 space-y-0.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectRegion(null);
-                    setOpenMenu(null);
-                  }}
+                  onClick={() => onToggleRegion(null)}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer text-left ${
-                    selectedRegionFilter === null
+                    selectedRegionFilters.length === 0
                       ? 'bg-slate-900 text-white font-bold'
                       : 'text-slate-700 hover:bg-[#F8F4F2] font-medium'
                   }`}
@@ -986,7 +1010,7 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
                   </div>
                   <span
                     className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black ${
-                      selectedRegionFilter === null
+                      selectedRegionFilters.length === 0
                         ? 'bg-white/20 text-white'
                         : 'bg-slate-100 text-slate-600'
                     }`}
@@ -996,15 +1020,12 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
                 </button>
 
                 {regionStats.map((r) => {
-                  const isSelected = selectedRegionFilter === r.code;
+                  const isSelected = selectedRegionFilters.includes(r.code);
                   return (
                     <button
                       key={r.code}
                       type="button"
-                      onClick={() => {
-                        onSelectRegion(isSelected ? null : r.code);
-                        setOpenMenu(null);
-                      }}
+                      onClick={() => onToggleRegion(r.code)}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer text-left ${
                         isSelected
                           ? 'bg-blue-50 text-[#0850FD] font-bold'
@@ -1013,65 +1034,98 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span
+                          className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            isSelected
+                              ? 'bg-[#0850FD] border-[#0850FD] text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: r.color }}
                         />
                         <span className="truncate">{r.name}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black ${
-                            isSelected
-                              ? 'bg-[#0850FD] text-white'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {r.totalReps}
-                        </span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-[#0850FD]" />}
-                      </div>
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black shrink-0 ${
+                          isSelected
+                            ? 'bg-[#0850FD] text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {r.totalReps}
+                      </span>
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="mt-1.5 pt-2 px-3 border-t border-[#EAE5E1] flex items-center justify-between text-[11px]">
+                <span className="text-slate-500 font-medium">
+                  {selectedRegionFilters.length === 0
+                    ? 'Selecciona una o más'
+                    : `${selectedRegionFilters.length} seleccionada(s)`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(null)}
+                  className="px-2.5 py-1 rounded-full bg-[#0850FD] text-white font-bold hover:bg-blue-700 transition-colors cursor-pointer"
+                >
+                  Listo
+                </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* 2. Botón integrado: Linea (Unidades de Negocio sincronizadas con el mapa) */}
+        {/* 2. Botón integrado multi-selección: Linea (Unidades de Negocio sincronizadas con el mapa) */}
         <div className="relative">
           <button
             type="button"
             onClick={() => setOpenMenu((prev) => (prev === 'linea' ? null : 'linea'))}
             className={`px-3.5 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 border shadow-2xs select-none ${
-              selectedUnitFilter
-                ? selectedUnitFilter === 'COMERCIAL'
+              selectedUnitFilters.length > 0
+                ? isOnlyComercialSelected
                   ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                   : 'bg-[#0850FD] text-white border-[#0850FD] shadow-xs'
                 : 'bg-[#F8F4F2] text-slate-700 hover:bg-slate-200/80 border-[#EAE5E1]'
             }`}
-            title="Filtrar por Línea / Unidad de Negocio sincronizada con el mapa"
+            title="Filtrar por una o más Líneas / Unidades de Negocio"
           >
-            <Layers className={`w-3.5 h-3.5 ${selectedUnitFilter ? 'text-white' : 'text-[#0850FD]'}`} />
-            <span>{selectedUnitFilter ? `Linea: ${selectedUnitFilter}` : 'Linea'}</span>
+            <Layers
+              className={`w-3.5 h-3.5 ${
+                selectedUnitFilters.length > 0 ? 'text-white' : 'text-[#0850FD]'
+              }`}
+            />
+            <span>
+              {selectedUnitFilters.length === 1
+                ? `Linea: ${selectedUnitFilters[0]}`
+                : selectedUnitFilters.length > 1
+                ? `Lineas (${selectedUnitFilters.length})`
+                : 'Linea'}
+            </span>
             <span
               className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black ${
-                selectedUnitFilter
+                selectedUnitFilters.length > 0
                   ? 'bg-white/25 text-white'
                   : 'bg-blue-100 text-[#0850FD]'
               }`}
             >
-              {activeUnitObj ? activeUnitObj.count : unitFilterStats.totalScoped}
+              {selectedUnitFilters.length > 0
+                ? selectedUnitsTotalCount
+                : unitFilterStats.totalScoped}
             </span>
-            {selectedUnitFilter ? (
+            {selectedUnitFilters.length > 0 ? (
               <span
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectUnit(null);
+                  onToggleUnit(null);
                   setOpenMenu(null);
                 }}
                 className="hover:bg-white/20 rounded-full p-0.5 transition-colors ml-0.5"
-                title="Quitar filtro de línea"
+                title="Quitar filtro de líneas"
               >
                 <X className="w-3 h-3" />
               </span>
@@ -1085,21 +1139,18 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
           </button>
 
           {openMenu === 'linea' && (
-            <div className="absolute left-0 sm:right-0 sm:left-auto mt-2 w-68 bg-white rounded-2xl border border-[#EAE5E1] shadow-xl z-50 py-2">
+            <div className="absolute left-0 sm:right-0 sm:left-auto mt-2 w-72 bg-white rounded-2xl border border-[#EAE5E1] shadow-xl z-50 py-2">
               <div className="flex items-center justify-between px-3.5 pb-2 mb-1 border-b border-[#EAE5E1] text-[11px]">
                 <span className="font-extrabold text-slate-400 uppercase tracking-wider truncate">
-                  {activeStateName ? `Líneas · ${activeStateName}` : 'Unidades de Negocio'}
+                  {activeStateName ? `Líneas · ${activeStateName}` : 'Líneas (Múltiple)'}
                 </span>
-                {selectedUnitFilter && (
+                {selectedUnitFilters.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onSelectUnit(null);
-                      setOpenMenu(null);
-                    }}
+                    onClick={() => onToggleUnit(null)}
                     className="text-[#0850FD] hover:underline font-bold cursor-pointer shrink-0 ml-2"
                   >
-                    Ver todas
+                    Limpiar ({selectedUnitFilters.length})
                   </button>
                 )}
               </div>
@@ -1107,12 +1158,9 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
               <div className="max-h-72 overflow-y-auto px-1.5 space-y-0.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectUnit(null);
-                    setOpenMenu(null);
-                  }}
+                  onClick={() => onToggleUnit(null)}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer text-left ${
-                    selectedUnitFilter === null
+                    selectedUnitFilters.length === 0
                       ? 'bg-slate-900 text-white font-bold'
                       : 'text-slate-700 hover:bg-[#F8F4F2] font-medium'
                   }`}
@@ -1120,7 +1168,7 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
                   <span className="truncate">Todas las Líneas</span>
                   <span
                     className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black ${
-                      selectedUnitFilter === null
+                      selectedUnitFilters.length === 0
                         ? 'bg-white/20 text-white'
                         : 'bg-slate-100 text-slate-600'
                     }`}
@@ -1130,17 +1178,14 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
                 </button>
 
                 {unitFilterStats.items.map((item) => {
-                  const isSelected = selectedUnitFilter === item.unit;
+                  const isSelected = selectedUnitFilters.includes(item.unit);
                   const isComercialUnit = item.unit === 'COMERCIAL';
                   const hasCount = item.count > 0;
                   return (
                     <button
                       key={item.unit}
                       type="button"
-                      onClick={() => {
-                        onSelectUnit(isSelected ? null : item.unit);
-                        setOpenMenu(null);
-                      }}
+                      onClick={() => onToggleUnit(item.unit)}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer text-left ${
                         isSelected
                           ? isComercialUnit
@@ -1153,33 +1198,56 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span
+                          className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            isSelected
+                              ? isComercialUnit
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'bg-[#0850FD] border-[#0850FD] text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        <span
                           className={`w-2 h-2 rounded-full shrink-0 ${
                             isComercialUnit ? 'bg-emerald-500' : 'bg-[#0850FD]'
                           }`}
                         />
                         <span className="truncate">{item.unit}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black ${
-                            isSelected
-                              ? isComercialUnit
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-[#0850FD] text-white'
-                              : hasCount
-                              ? isComercialUnit
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-blue-100 text-[#0850FD]'
-                              : 'bg-slate-100 text-slate-400'
-                          }`}
-                        >
-                          {item.count}
-                        </span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-current" />}
-                      </div>
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-black shrink-0 ${
+                          isSelected
+                            ? isComercialUnit
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-[#0850FD] text-white'
+                            : hasCount
+                            ? isComercialUnit
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-100 text-[#0850FD]'
+                            : 'bg-slate-100 text-slate-400'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="mt-1.5 pt-2 px-3 border-t border-[#EAE5E1] flex items-center justify-between text-[11px]">
+                <span className="text-slate-500 font-medium">
+                  {selectedUnitFilters.length === 0
+                    ? 'Selecciona una o más'
+                    : `${selectedUnitFilters.length} seleccionada(s)`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(null)}
+                  className="px-2.5 py-1 rounded-full bg-[#0850FD] text-white font-bold hover:bg-blue-700 transition-colors cursor-pointer"
+                >
+                  Listo
+                </button>
               </div>
             </div>
           )}
@@ -1189,7 +1257,9 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
         <button
           onClick={onResetAll}
           className={`px-3.5 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 border shadow-2xs ${
-            repFilterType === 'all' && !selectedUnitFilter && !selectedRegionFilter
+            repFilterType === 'all' &&
+            selectedUnitFilters.length === 0 &&
+            selectedRegionFilters.length === 0
               ? 'bg-[#1A1A1E] text-white border-[#1A1A1E] shadow-xs'
               : 'bg-[#F8F4F2] text-slate-700 hover:bg-slate-200 border-[#EAE5E1]'
           }`}
@@ -1199,7 +1269,9 @@ const MapHeaderControls: React.FC<MapHeaderControlsProps> = React.memo(
           <span>Todos ({totalActiveRepsCount})</span>
         </button>
 
-        {(selectedRegionFilter || selectedUnitFilter || repFilterType !== 'all') && (
+        {(selectedRegionFilters.length > 0 ||
+          selectedUnitFilters.length > 0 ||
+          repFilterType !== 'all') && (
           <button
             onClick={onResetAll}
             className="px-3.5 py-2 rounded-full text-xs font-bold bg-[#FF4800]/10 text-[#FF4800] hover:bg-[#FF4800]/20 transition-colors cursor-pointer flex items-center gap-1.5 border border-[#FF4800]/30 shadow-2xs"
@@ -1234,13 +1306,14 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
 }) => {
   // Selected state ID in SVG (e.g. 'VEA', 'VEV', etc.)
   const [selectedStateId, setSelectedStateId] = useState<string | null>('VEA');
-  const [selectedRegionFilter, setSelectedRegionFilter] = useState<string | null>(null);
-  const [selectedUnitFilter, setSelectedUnitFilter] = useState<string | null>(null);
+  const [selectedRegionFilters, setSelectedRegionFilters] = useState<string[]>([]);
+  const [selectedUnitFilters, setSelectedUnitFilters] = useState<string[]>([]);
 
   // Reps filter & search in the right inspector panel
   const [repFilterType, setRepFilterType] = useState<'all' | 'comercial' | 'medica'>('all');
   const [repSearchQuery, setRepSearchQuery] = useState('');
   const [copiedStateData, setCopiedStateData] = useState(false);
+  const [copiedCoveredStates, setCopiedCoveredStates] = useState(false);
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const handleSelectState = useCallback((stateId: string | null) => {
@@ -1252,21 +1325,35 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
     }
   }, []);
 
-  const handleSelectRegion = useCallback((code: string | null) => {
-    setSelectedRegionFilter(code);
+  const handleToggleRegion = useCallback((code: string | null) => {
+    if (code === null) {
+      setSelectedRegionFilters([]);
+      return;
+    }
+    setSelectedRegionFilters((prev) =>
+      prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]
+    );
   }, []);
 
-  const handleSelectUnit = useCallback((unit: string | null) => {
-    setSelectedUnitFilter(unit);
-    if (unit === 'COMERCIAL') {
-      setRepFilterType((prev) => (prev === 'medica' ? 'all' : prev));
+  const handleToggleUnit = useCallback((unit: string | null) => {
+    if (unit === null) {
+      setSelectedUnitFilters([]);
+      return;
     }
+    setSelectedUnitFilters((prev) => {
+      const exists = prev.includes(unit);
+      const next = exists ? prev.filter((item) => item !== unit) : [...prev, unit];
+      if (!exists && unit === 'COMERCIAL') {
+        setRepFilterType((curr) => (curr === 'medica' ? 'all' : curr));
+      }
+      return next;
+    });
   }, []);
 
   const handleResetAllFilters = useCallback(() => {
     setRepFilterType('all');
-    setSelectedUnitFilter(null);
-    setSelectedRegionFilter(null);
+    setSelectedUnitFilters([]);
+    setSelectedRegionFilters([]);
   }, []);
 
   const handleCloseStateSelection = useCallback(() => {
@@ -1302,13 +1389,14 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
     return activeReps;
   }, [activeReps, repFilterType]);
 
-  // Dataset sincronizado que alimenta el mapa (filtrado por tipo de representante + unidad de negocio seleccionada)
+  // Dataset sincronizado que alimenta el mapa (filtrado por tipo de representante + unidades de negocio seleccionadas)
   const typeFilteredReps = useMemo(() => {
-    if (!selectedUnitFilter) return roleFilteredReps;
-    return roleFilteredReps.filter((r) => normalizeUnitName(r.unidadNegocio) === selectedUnitFilter);
-  }, [roleFilteredReps, selectedUnitFilter]);
+    if (selectedUnitFilters.length === 0) return roleFilteredReps;
+    const unitSet = new Set(selectedUnitFilters);
+    return roleFilteredReps.filter((r) => unitSet.has(normalizeUnitName(r.unidadNegocio)));
+  }, [roleFilteredReps, selectedUnitFilters]);
 
-  // Estadísticas de botones de Unidades de Negocio sincronizadas con el estado o región seleccionada en el mapa
+  // Estadísticas de botones de Unidades de Negocio sincronizadas con el estado o regiones seleccionadas en el mapa
   const unitFilterStats = useMemo(() => {
     const normalizeReg = (reg?: string | null) =>
       (reg || '')
@@ -1319,9 +1407,9 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
     let scopedReps = roleFilteredReps;
     if (selectedStateId) {
       scopedReps = scopedReps.filter((r) => repMatchedStatesMap.get(r.id)?.has(selectedStateId));
-    } else if (selectedRegionFilter) {
-      const cleanTarget = normalizeReg(selectedRegionFilter);
-      scopedReps = scopedReps.filter((r) => normalizeReg(r.region) === cleanTarget);
+    } else if (selectedRegionFilters.length > 0) {
+      const cleanTargets = new Set(selectedRegionFilters.map((r) => normalizeReg(r)));
+      scopedReps = scopedReps.filter((r) => cleanTargets.has(normalizeReg(r.region)));
     }
 
     const countsMap = new Map<string, number>();
@@ -1350,7 +1438,7 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
       totalScoped: scopedReps.length,
       items,
     };
-  }, [roleFilteredReps, activeReps, selectedStateId, selectedRegionFilter, repMatchedStatesMap]);
+  }, [roleFilteredReps, activeReps, selectedStateId, selectedRegionFilters, repMatchedStatesMap]);
 
   // Calculate dynamic stats for each SVG state based on active dataset and active filters
   const enrichedStates = useMemo(() => {
@@ -1654,6 +1742,107 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
     setTimeout(() => setCopiedStateData(false), 2500);
   }, [activeState, filteredActiveReps]);
 
+  const coveredStatesForCopy = useMemo(() => {
+    return enrichedStates
+      .filter((st) => {
+        if (!st.hasReps || st.totalReps <= 0) return false;
+        if (
+          selectedRegionFilters.length > 0 &&
+          (!st.region || !selectedRegionFilters.includes(st.region))
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (b.totalReps !== a.totalReps) return b.totalReps - a.totalReps;
+        return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
+      });
+  }, [enrichedStates, selectedRegionFilters]);
+
+  const handleCopyCoveredStates = useCallback(async () => {
+    if (coveredStatesForCopy.length === 0) return;
+
+    const cleanCell = (val?: string | null) =>
+      (val || '').replace(/[\t\r\n]+/g, ' ').trim();
+
+    const rows: Array<[string, string]> = [
+      ['Estado', 'Representantes'],
+      ...coveredStatesForCopy.map((st): [string, string] => [
+        cleanCell(st.name),
+        String(st.totalReps),
+      ]),
+    ];
+
+    const tsvText = rows.map(([colA, colB]) => `${colA}\t${colB}`).join('\r\n');
+
+    const escapeHtml = (str: string) =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const [headerRow, ...dataRows] = rows;
+    const htmlTable = `<meta charset="utf-8"><table><thead><tr><th>${escapeHtml(
+      headerRow[0]
+    )}</th><th>${escapeHtml(headerRow[1])}</th></tr></thead><tbody>${dataRows
+      .map(
+        ([colA, colB]) =>
+          `<tr><td>${escapeHtml(colA)}</td><td>${escapeHtml(colB)}</td></tr>`
+      )
+      .join('')}</tbody></table>`;
+
+    let copiedWithRichClipboard = false;
+    const handleCopyEvent = (e: ClipboardEvent) => {
+      if (e.clipboardData) {
+        e.preventDefault();
+        e.clipboardData.setData('text/plain', tsvText);
+        e.clipboardData.setData('text/html', htmlTable);
+        copiedWithRichClipboard = true;
+      }
+    };
+
+    document.addEventListener('copy', handleCopyEvent);
+    try {
+      const tempTextarea = document.createElement('textarea');
+      tempTextarea.value = tsvText;
+      tempTextarea.setAttribute('readonly', '');
+      tempTextarea.style.position = 'fixed';
+      tempTextarea.style.left = '-9999px';
+      tempTextarea.style.top = '0';
+      document.body.appendChild(tempTextarea);
+      tempTextarea.focus();
+      tempTextarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempTextarea);
+    } catch {
+      // ignore fallback errors
+    } finally {
+      document.removeEventListener('copy', handleCopyEvent);
+    }
+
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const item = new ClipboardItem({
+          'text/plain': new Blob([tsvText], { type: 'text/plain' }),
+          'text/html': new Blob([htmlTable], { type: 'text/html' }),
+        });
+        await navigator.clipboard.write([item]);
+        copiedWithRichClipboard = true;
+      }
+    } catch {
+      // ClipboardItem write may be restricted in iframe; execCommand fallback above handles it
+    }
+
+    if (!copiedWithRichClipboard && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(tsvText);
+    }
+
+    setCopiedCoveredStates(true);
+    setTimeout(() => setCopiedCoveredStates(false), 2500);
+  }, [coveredStatesForCopy]);
+
   return (
     <div className="flex flex-col gap-3 sm:gap-6 w-full max-w-full overflow-x-hidden">
       {/* 1. Header Card con controles integrados (Region, Linea, Todos) */}
@@ -1676,15 +1865,15 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
         <MapHeaderControls
           regionStats={regionStats}
           unitFilterStats={unitFilterStats}
-          selectedRegionFilter={selectedRegionFilter}
-          selectedUnitFilter={selectedUnitFilter}
+          selectedRegionFilters={selectedRegionFilters}
+          selectedUnitFilters={selectedUnitFilters}
           selectedStateId={selectedStateId}
           activeStateName={activeState?.name || null}
           repFilterType={repFilterType}
           totalRepsCovered={totalRepsCovered}
           totalActiveRepsCount={activeReps.length}
-          onSelectRegion={handleSelectRegion}
-          onSelectUnit={handleSelectUnit}
+          onToggleRegion={handleToggleRegion}
+          onToggleUnit={handleToggleUnit}
           onResetAll={handleResetAllFilters}
           onCloseStateSelection={handleCloseStateSelection}
         />
@@ -1700,10 +1889,37 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
               background: 'linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 52%, #BFDBFE 100%)',
             }}
           >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCopyCoveredStates();
+              }}
+              disabled={coveredStatesForCopy.length === 0}
+              className={`absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-20 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 border shadow-xs backdrop-blur-xs disabled:opacity-50 disabled:cursor-not-allowed ${
+                copiedCoveredStates
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white/95 text-[#0850FD] hover:bg-[#0850FD] hover:text-white border-blue-200/90'
+              }`}
+              title="Copiar tabla de estados con representantes (Columna 1: Estado, Columna 2: Representantes)"
+            >
+              {copiedCoveredStates ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>¡Estados copiados!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copiar Estados ({coveredStatesForCopy.length})</span>
+                </>
+              )}
+            </button>
+
             <VenezuelaVectorMap
               enrichedStates={enrichedStates}
               selectedStateId={selectedStateId}
-              selectedRegionFilter={selectedRegionFilter}
+              selectedRegionFilters={selectedRegionFilters}
               onSelectState={handleSelectState}
             />
           </div>
@@ -1733,11 +1949,18 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
                       >
                         {activeState.regionName}
                       </span>
-                      {selectedUnitFilter && (
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-[#0850FD]">
-                          {selectedUnitFilter}
+                      {selectedUnitFilters.map((unit) => (
+                        <span
+                          key={unit}
+                          className={`text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                            unit === 'COMERCIAL'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-100 text-[#0850FD]'
+                          }`}
+                        >
+                          {unit}
                         </span>
-                      )}
+                      ))}
                       {repFilterType !== 'all' && (
                         <span
                           className={`text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${
@@ -1987,8 +2210,8 @@ export const CoverageMap: React.FC<CoverageMapProps> = ({
                     <p className="text-[11px] text-slate-500 font-medium">
                       {repSearchQuery
                         ? 'No hay representantes que coincidan con la búsqueda en este estado.'
-                        : selectedUnitFilter
-                        ? `No hay representantes en la unidad ${selectedUnitFilter} para ${activeState.name}.`
+                        : selectedUnitFilters.length > 0
+                        ? `No hay representantes en ${selectedUnitFilters.join(', ')} para ${activeState.name}.`
                         : repFilterType !== 'all'
                         ? `El estado ${activeState.name} no cuenta con representantes de tipo ${
                             repFilterType === 'comercial' ? 'Comercial' : 'Visita Medica'

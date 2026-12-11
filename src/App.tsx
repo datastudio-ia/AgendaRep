@@ -161,7 +161,7 @@ export const sortRepsAlphabetically = (reps: Representante[]): Representante[] =
   );
 };
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 const STORAGE_REPS_KEY = 'calox_reps_data_v2';
 const STORAGE_GDS_KEY = 'calox_gds_data_v2';
 const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';
@@ -1853,7 +1853,7 @@ export default function App() {
       } else if (activeTab === 'gds') {
         await exportGdsToExcel(filteredGds, 'Gerentes_Distrito_Calox.xlsx');
       } else {
-        await exportRepsToExcel(filteredReps, 'Agenda de Representantes.xlsx');
+        await exportRepsToExcel(filteredReps, 'Directorio de Representantes.xlsx');
       }
     } catch (err) {
       console.error('Error exporting to Excel:', err);
@@ -2068,7 +2068,7 @@ export default function App() {
                     title="Exportar a Excel (.xlsx)"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Excel</span>
+                    <span>Exportar</span>
                   </button>
                 </div>
               </div>

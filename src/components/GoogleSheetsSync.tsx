@@ -721,7 +721,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
           <div className="flex items-center gap-2">
             {previewTab === 'reps' && (
               <button
-                onClick={() => exportRepsToExcel(reps, 'Agenda_Representantes_Calox.xlsx')}
+                onClick={() => exportRepsToExcel(reps, 'Directorio de Representantes.xlsx')}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100/70 border border-emerald-200 rounded-full transition-all cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />

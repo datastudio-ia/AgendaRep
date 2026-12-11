@@ -346,7 +346,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
       setIsExporting(true);
       await exportRepsToExcel(
         filteredRepsForExport,
-        `Agenda_Representantes_Calox_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        'Directorio de Representantes.xlsx',
         selectedColumnKeys
       );
       onClose();

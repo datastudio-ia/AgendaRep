@@ -264,7 +264,7 @@ export const TypeSelector: React.FC<TypeSelectorProps> = ({
               </div>
             )}
 
-            {/* Botón Filtros / Exportar: alineado al lado derecho junto al botón de tarjeta / tabla */}
+            {/* Botón Exportar: alineado al lado derecho junto al botón de tarjeta / tabla */}
             <button
               type="button"
               onClick={() => {
@@ -272,10 +272,10 @@ export const TypeSelector: React.FC<TypeSelectorProps> = ({
                 setIsExcelExportModalOpen(true);
               }}
               className="inline-flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-3 sm:px-3.5 rounded-xl sm:rounded-full text-xs font-bold transition-all cursor-pointer select-none bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 shadow-2xs shrink-0"
-              title="Filtros y Exportación a Excel"
+              title="Exportar a Excel"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span className="whitespace-nowrap">Filtros / Exportar</span>
+              <span className="whitespace-nowrap">Exportar</span>
               {activeFilterCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-emerald-600 text-white ml-0.5">
                   {activeFilterCount}

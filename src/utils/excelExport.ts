@@ -125,14 +125,14 @@ export const GD_EXCEL_COLUMNS: ExcelColumnDef[] = [
 
 export async function exportRepsToExcel(
   reps: Representante[],
-  filename: string = 'Agenda de Representantes.xlsx',
+  filename: string = 'Directorio de Representantes.xlsx',
   selectedColumnKeys?: string[]
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Calox Farma';
   workbook.created = new Date();
 
-  const worksheet = workbook.addWorksheet('Agenda de Representantes', {
+  const worksheet = workbook.addWorksheet('Directorio de Representantes', {
     views: [{ showGridLines: true }],
   });
 

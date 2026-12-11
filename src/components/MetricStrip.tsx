@@ -1,5 +1,14 @@
 import React from 'react';
-import { UserCheck, Briefcase, Award, Compass, MapPin, MapPinOff, Pill, Sparkles, HeartPulse, Users } from 'lucide-react';
+import {
+  UserCheck,
+  Briefcase,
+  Compass,
+  MapPin,
+  MapPinOff,
+  Pill,
+  Sparkles,
+  HeartPulse,
+} from 'lucide-react';
 import { ActiveTab } from '../types/contact';
 
 interface MetricStripProps {
@@ -20,8 +29,6 @@ export const MetricStrip: React.FC<MetricStripProps> = ({
   activeTab,
   countComercial = 19,
   countVisitaMedica = 64,
-  countGerentesDistrito = 7,
-  countCoordinadores = 5,
   countLaSante = 29,
   countPharmetique = 52,
   countOtc = 2,
@@ -30,187 +37,128 @@ export const MetricStrip: React.FC<MetricStripProps> = ({
   countRegionesSinReps = 9,
 }) => {
   if (activeTab === 'map') {
+    const mapMetrics = [
+      {
+        label: 'Nro de Regiones',
+        value: countRegiones,
+        icon: <Compass className="w-5 h-5" strokeWidth={1.9} />,
+        iconBg: 'bg-blue-100/80 text-blue-600',
+      },
+      {
+        label: 'Estados con Cobertura',
+        value: countRegionesCubiertas,
+        icon: <MapPin className="w-5 h-5" strokeWidth={1.9} />,
+        iconBg: 'bg-emerald-100/80 text-emerald-600',
+      },
+      {
+        label: 'Sin Representantes Base',
+        value: countRegionesSinReps,
+        icon: <MapPinOff className="w-5 h-5" strokeWidth={1.9} />,
+        iconBg: 'bg-amber-100/80 text-amber-600',
+      },
+    ];
+
     return (
-      <div className="w-full max-w-full md:max-w-[1440px] mx-auto px-2.5 sm:px-6 lg:px-8 pt-1 sm:pt-2.5 pb-0.5">
-        <div className="bg-white rounded-xl sm:rounded-2xl px-2.5 sm:px-6 py-1.5 sm:py-3 border border-[#EAE5E1] shadow-2xs w-full select-none">
-          {/* Vista Móvil: Micro-pills discretos en una sola línea horizontal */}
-          <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-theme-secondary-10 border border-theme-secondary-20 shrink-0 text-[11px]">
-              <Compass className="w-3 h-3 text-theme-secondary" />
-              <span className="text-slate-600 font-medium">Regiones:</span>
-              <span className="font-mono font-black text-[#1A1A1E]">{countRegiones}</span>
-            </div>
-
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 shrink-0 text-[11px]">
-              <MapPin className="w-3 h-3 text-emerald-600" />
-              <span className="text-slate-600 font-medium">Cobertura:</span>
-              <span className="font-mono font-black text-emerald-700">{countRegionesCubiertas}</span>
-            </div>
-
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 shrink-0 text-[11px]">
-              <MapPinOff className="w-3 h-3 text-amber-600" />
-              <span className="text-slate-600 font-medium">Sin Cobertura:</span>
-              <span className="font-mono font-black text-amber-700">{countRegionesSinReps}</span>
-            </div>
-          </div>
-
-          {/* Vista Escritorio: Grid de 3 columnas completo */}
-          <div className="hidden sm:grid sm:grid-cols-3 gap-2.5 sm:gap-6 items-center w-full">
-            {/* Item 1: Nro de regiones */}
-            <div className="flex items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-theme-secondary-10 flex items-center justify-center text-theme-secondary shrink-0 shadow-2xs">
-                  <Compass className="w-4 h-4" />
+      <div className="w-full max-w-full md:max-w-[1440px] mx-auto px-2.5 sm:px-6 lg:px-8 pt-1.5 sm:pt-3 pb-0.5">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.04)] px-3 sm:px-6 py-2.5 sm:py-3.5 w-full select-none">
+          <div className="flex sm:grid sm:grid-cols-3 items-center overflow-x-auto sm:overflow-visible scrollbar-none divide-x divide-slate-100">
+            {mapMetrics.map((metric, idx) => (
+              <div
+                key={metric.label}
+                className={`flex items-center gap-3 sm:gap-3.5 shrink-0 sm:shrink min-w-0 ${
+                  idx === 0
+                    ? 'pr-4 sm:pr-6'
+                    : idx === mapMetrics.length - 1
+                    ? 'pl-4 sm:pl-6'
+                    : 'px-4 sm:px-6'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${metric.iconBg}`}
+                >
+                  {metric.icon}
                 </div>
-                <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">Nro de Regiones</span>
-              </div>
-              <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-slate-100 text-[#1A1A1E] shadow-2xs">
-                {countRegiones}
-              </span>
-            </div>
-
-            {/* Item 2: Estados con Representantes Base */}
-            <div className="flex items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0 shadow-2xs">
-                  <MapPin className="w-4 h-4" />
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[11px] sm:text-[13px] font-medium text-slate-500 leading-snug truncate">
+                    {metric.label}
+                  </span>
+                  <span className="text-lg sm:text-[22px] font-bold text-[#1A1A1E] tracking-tight leading-tight tabular-nums">
+                    {metric.value}
+                  </span>
                 </div>
-                <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">Estados con Cobertura</span>
               </div>
-              <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-emerald-50 text-emerald-700 shadow-2xs">
-                {countRegionesCubiertas}
-              </span>
-            </div>
-
-            {/* Item 3: Estados sin Representantes Base */}
-            <div className="flex items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
-                  <MapPinOff className="w-4 h-4" />
-                </div>
-                <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">Sin Representantes Base</span>
-              </div>
-              <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-amber-50 text-amber-700 shadow-2xs">
-                {countRegionesSinReps}
-              </span>
-            </div>
+            ))}
           </div>
         </div>
       </div>
     );
   }
 
+  const metrics = [
+    {
+      label: 'Reps Comerciales',
+      value: countComercial,
+      icon: <Briefcase className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={1.9} />,
+      iconBg: 'bg-emerald-100/75 text-emerald-600',
+    },
+    {
+      label: 'Visita Médica',
+      value: countVisitaMedica,
+      icon: <UserCheck className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={1.9} />,
+      iconBg: 'bg-purple-100/75 text-purple-600',
+    },
+    {
+      label: 'La Santé',
+      value: countLaSante,
+      icon: <Pill className="w-4 h-4 sm:w-5 sm:h-5 -rotate-45" strokeWidth={1.9} />,
+      iconBg: 'bg-blue-100/75 text-blue-600',
+    },
+    {
+      label: 'Pharmetique',
+      value: countPharmetique,
+      icon: <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={1.9} />,
+      iconBg: 'bg-amber-100/75 text-amber-600',
+    },
+    {
+      label: 'OTC',
+      value: countOtc,
+      icon: <HeartPulse className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={1.9} />,
+      iconBg: 'bg-rose-100/75 text-rose-600',
+    },
+  ];
+
   return (
-    <div className="w-full max-w-full md:max-w-[1440px] mx-auto px-2.5 sm:px-6 lg:px-8 pt-1 sm:pt-2.5 pb-0.5">
-      {/* Recuadro de métricas */}
-      <div className="bg-white rounded-xl sm:rounded-2xl px-2.5 sm:px-5 py-1.5 sm:py-3 border border-[#EAE5E1] shadow-2xs w-full select-none">
-        {/* Vista Móvil: Micro-pills discretos en una sola línea horizontal compacta */}
-        <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-          {/* Item 1: Reps Comerciales */}
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 shrink-0 text-[11px]">
-            <Briefcase className="w-3 h-3 text-emerald-600" />
-            <span className="text-slate-600 font-medium">Com:</span>
-            <span className="font-mono font-black text-emerald-700">{countComercial}</span>
-          </div>
-
-          {/* Item 2: Visita Médica */}
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 shrink-0 text-[11px]">
-            <UserCheck className="w-3 h-3 text-indigo-600" />
-            <span className="text-slate-600 font-medium">Méd:</span>
-            <span className="font-mono font-black text-indigo-700">{countVisitaMedica}</span>
-          </div>
-
-          {/* Item 3: La Santé */}
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 shrink-0 text-[11px]">
-            <Pill className="w-3 h-3 text-blue-600 -rotate-45" />
-            <span className="text-slate-600 font-medium">La Santé:</span>
-            <span className="font-mono font-black text-blue-700">{countLaSante}</span>
-          </div>
-
-          {/* Item 4: Pharmetique */}
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 shrink-0 text-[11px]">
-            <Sparkles className="w-3 h-3 text-amber-600" />
-            <span className="text-slate-600 font-medium">Pharm:</span>
-            <span className="font-mono font-black text-amber-700">{countPharmetique}</span>
-          </div>
-
-          {/* Item 5: OTC */}
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200/80 shrink-0 text-[11px]">
-            <HeartPulse className="w-3 h-3 text-rose-600" />
-            <span className="text-slate-600 font-medium">OTC:</span>
-            <span className="font-mono font-black text-rose-700">{countOtc}</span>
-          </div>
-        </div>
-
-        {/* Vista Escritorio: Grid de 5 columnas completo */}
-        <div className="hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3 lg:gap-4 items-center w-full">
-          {/* Item 1: Reps Comerciales */}
-          <div className="flex items-center justify-between gap-2 sm:gap-2.5 px-2.5 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0 shadow-2xs">
-                <Briefcase className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+    <div className="w-full max-w-full md:max-w-[1440px] mx-auto px-2.5 sm:px-6 lg:px-8 pt-1.5 sm:pt-3 pb-0.5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.04)] px-3 sm:px-6 py-2.5 sm:py-4 w-full select-none">
+        <div className="flex lg:grid lg:grid-cols-5 items-center overflow-x-auto lg:overflow-visible scrollbar-none divide-x divide-slate-100">
+          {metrics.map((metric, idx) => (
+            <div
+              key={metric.label}
+              className={`flex items-center gap-3 sm:gap-3.5 shrink-0 lg:shrink min-w-0 ${
+                idx === 0
+                  ? 'pr-4 sm:pr-5 lg:pr-6'
+                  : idx === metrics.length - 1
+                  ? 'pl-4 sm:pl-5 lg:pl-6'
+                  : 'px-4 sm:px-5 lg:px-6'
+              }`}
+            >
+              <div
+                className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${metric.iconBg}`}
+              >
+                {metric.icon}
               </div>
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">Reps Comerciales</span>
-            </div>
-            <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-emerald-50 text-emerald-700 shadow-2xs">
-              {countComercial}
-            </span>
-          </div>
-
-          {/* Item 2: Visita Médica (del lado derecho de Reps Comercial) */}
-          <div className="flex items-center justify-between gap-2 sm:gap-2.5 px-2.5 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center text-indigo-600 shrink-0 shadow-2xs">
-                <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <div className="flex flex-col min-w-0">
+                <span className="text-[11px] sm:text-[13px] font-medium text-slate-500 leading-snug whitespace-nowrap truncate">
+                  {metric.label}
+                </span>
+                <span className="text-lg sm:text-[22px] font-bold text-[#1A1A1E] tracking-tight leading-tight tabular-nums">
+                  {metric.value}
+                </span>
               </div>
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">Visita Médica</span>
             </div>
-            <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-indigo-50 text-indigo-700 shadow-2xs">
-              {countVisitaMedica}
-            </span>
-          </div>
-
-          {/* Item 3: La Santé */}
-          <div className="flex items-center justify-between gap-2 sm:gap-2.5 px-2.5 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-600 shrink-0 shadow-2xs">
-                <Pill className="w-3.5 h-3.5 sm:w-4 sm:h-4 -rotate-45" />
-              </div>
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">La Santé</span>
-            </div>
-            <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-blue-50 text-blue-700 shadow-2xs">
-              {countLaSante}
-            </span>
-          </div>
-
-          {/* Item 4: Pharmetique */}
-          <div className="flex items-center justify-between gap-2 sm:gap-2.5 px-2.5 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
-                <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </div>
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">Pharmetique</span>
-            </div>
-            <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-amber-50 text-amber-700 shadow-2xs">
-              {countPharmetique}
-            </span>
-          </div>
-
-          {/* Item 5: OTC */}
-          <div className="col-span-2 sm:col-span-1 flex items-center justify-between gap-2 sm:gap-2.5 px-2.5 py-1.5 rounded-xl bg-slate-50/70 sm:bg-transparent sm:hover:bg-slate-50/60 transition-colors w-full min-w-0">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-rose-500/10 flex items-center justify-center text-rose-600 shrink-0 shadow-2xs">
-                <HeartPulse className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </div>
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 truncate">OTC</span>
-            </div>
-            <span className="font-mono font-black text-xs sm:text-sm px-2.5 py-0.5 sm:py-1 rounded-lg shrink-0 bg-rose-50 text-rose-700 shadow-2xs">
-              {countOtc}
-            </span>
-          </div>
+          ))}
         </div>
       </div>
     </div>
   );
 };
-
