@@ -12,7 +12,12 @@ import {
   isRepComercial,
   isRepActive,
   isGdActive,
+  isCredencialActive,
 } from './types/contact';
+import {
+  unifyCredentialsWithDirectory,
+  propagateContactUpdateToCredentials,
+} from './utils/directoryCredentialsSync';
 import { Header } from './components/Header';
 import { MetricStrip } from './components/MetricStrip';
 import { TypeSelector } from './components/TypeSelector';
@@ -161,14 +166,14 @@ export const sortRepsAlphabetically = (reps: Representante[]): Representante[] =
   );
 };
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const STORAGE_REPS_KEY = 'calox_reps_data_v2';
 const STORAGE_GDS_KEY = 'calox_gds_data_v2';
 const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';
 const STORAGE_VERSION_KEY = 'calox_data_version';
 const STORAGE_REPS_HASH_KEY = 'calox_reps_bundle_hash_v1';
 const STORAGE_GDS_HASH_KEY = 'calox_gds_bundle_hash_v1';
-const STORAGE_CREDS_HASH_KEY = 'calox_creds_bundle_hash_v1';
+const STORAGE_CREDS_HASH_KEY = 'calox_creds_bundle_hash_v2';
 
 // Deterministic FNV-1a fingerprint so any update to src/data/*.json deployed to Vercel
 // automatically invalidates stale browser localStorage caches for all visitors.
@@ -399,6 +404,10 @@ export default function App() {
   // Credencial Droguería Form Modal state (Create & Edit)
   const [isCredencialModalOpen, setIsCredencialModalOpen] = useState(false);
   const [credencialToEdit, setCredencialToEdit] = useState<CredencialDrogueria | null>(null);
+  const [prefillCredContact, setPrefillCredContact] = useState<{
+    contact: Representante | GerenteDistrito;
+    isRep: boolean;
+  } | null>(null);
 
   const handleOpenCreateCredencial = () => {
     if (!isAdmin) {
@@ -406,6 +415,20 @@ export default function App() {
       return;
     }
     setCredencialToEdit(null);
+    setPrefillCredContact(null);
+    setIsCredencialModalOpen(true);
+  };
+
+  const handleOpenCreateCredencialForContact = (
+    contact: Representante | GerenteDistrito,
+    isRep: boolean
+  ) => {
+    if (!isAdmin) {
+      setIsAdminModalOpen(true);
+      return;
+    }
+    setCredencialToEdit(null);
+    setPrefillCredContact({ contact, isRep });
     setIsCredencialModalOpen(true);
   };
 
@@ -414,9 +437,15 @@ export default function App() {
       setIsAdminModalOpen(true);
       return;
     }
+    setPrefillCredContact(null);
     setCredencialToEdit(cred);
     setIsCredencialModalOpen(true);
   };
+
+  // Live unified credentials view synchronized with Representantes & Gerentes/Coordinadores
+  const unifiedCredencialesData = useMemo(() => {
+    return unifyCredentialsWithDirectory(credencialesData, repsData, gdsData);
+  }, [credencialesData, repsData, gdsData]);
 
   // Google Sheets integration state
   const [linkedSheet, setLinkedSheet] = useState<LinkedSpreadsheetInfo | null>(() => getLinkedSpreadsheetInfo());
@@ -457,7 +486,11 @@ export default function App() {
     const token = await getAccessToken();
     if (!token || token === 'local-token') return null;
     try {
-      const canonical = await getOrCreateCanonicalSpreadsheet(repsDataRef.current, gdsDataRef.current);
+      const canonical = await getOrCreateCanonicalSpreadsheet(
+        repsDataRef.current,
+        gdsDataRef.current,
+        unifyCredentialsWithDirectory(credencialesDataRef.current, repsDataRef.current, gdsDataRef.current)
+      );
       if (canonical) {
         setLinkedSheet(canonical);
         return canonical;
@@ -583,8 +616,8 @@ export default function App() {
     let updatedCred: CredencialDrogueria | null = null;
     const updated = credencialesDataRef.current.map((c) => {
       if (c.id === credId) {
-        const currentIsActivo = (c.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO';
-        const nextStatus = currentIsActivo ? 'Desactivar' : 'Activo';
+        const currentIsActivo = isCredencialActive(c);
+        const nextStatus = currentIsActivo ? 'Desactivado' : 'Activo';
         updatedCred = { ...c, estatus: nextStatus };
         return updatedCred;
       }
@@ -629,7 +662,7 @@ export default function App() {
     }
   };
 
-  const handleBatchToggleCredencialStatus = async (credIds: string[], newStatus: 'Activo' | 'Desactivar') => {
+  const handleBatchToggleCredencialStatus = async (credIds: string[], newStatus: 'Activo' | 'Desactivado') => {
     const affectedCreds: CredencialDrogueria[] = [];
     const idSet = new Set(credIds);
     const updated = credencialesDataRef.current.map((c) => {
@@ -882,11 +915,16 @@ export default function App() {
     }
     setIsSavingToSheets(true);
     try {
+      const unifiedCreds = unifyCredentialsWithDirectory(
+        credencialesDataRef.current,
+        repsDataRef.current,
+        gdsDataRef.current
+      );
       const res = await migrateAllDataToSpreadsheet(
         targetId,
         repsDataRef.current,
         gdsDataRef.current,
-        credencialesDataRef.current,
+        unifiedCreds,
         activeSheet?.sheetTabName || 'Representantes'
       );
       clearLocalMutationsForCategory('reps');
@@ -954,6 +992,24 @@ export default function App() {
     try {
       // 1. Actualizar estado local inmediatamente
       applyLocalRepUpdate(normalizedSavedRep);
+
+      // 1b. Propagar cambios a credenciales de droguerías vinculadas
+      const { updatedCreds, affectedCreds } = propagateContactUpdateToCredentials(
+        credencialesDataRef.current,
+        normalizedSavedRep,
+        existingRep,
+        true,
+        false
+      );
+      if (affectedCreds.length > 0) {
+        credencialesDataRef.current = updatedCreds;
+        setCredencialesData(updatedCreds);
+        try {
+          localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updatedCreds));
+        } catch (e) {
+          console.error('Error saving unified credenciales to localStorage:', e);
+        }
+      }
 
       // 2. Sincronizar con Google Sheets de origen
       const activeSheet = await getActiveSpreadsheet();
@@ -1076,6 +1132,24 @@ export default function App() {
       console.error('Error saving reps to localStorage:', e);
     }
 
+    // Sincronizar estatus de credenciales vinculadas con el estado del representante
+    const { updatedCreds, affectedCreds } = propagateContactUpdateToCredentials(
+      credencialesDataRef.current,
+      updatedRep,
+      rep,
+      true,
+      true
+    );
+    if (affectedCreds.length > 0) {
+      credencialesDataRef.current = updatedCreds;
+      setCredencialesData(updatedCreds);
+      try {
+        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updatedCreds));
+      } catch (e) {
+        console.error('Error saving unified credenciales status:', e);
+      }
+    }
+
     try {
       const activeSheet = await getActiveSpreadsheet();
       const scriptUrl = getGoogleSheetsScriptUrl();
@@ -1168,6 +1242,25 @@ export default function App() {
       }
       return current;
     });
+
+    // Propagar cambios de líder a credenciales de droguerías vinculadas
+    const existingGd = currentGds.find((g) => g.id === updatedGd.id);
+    const { updatedCreds, affectedCreds } = propagateContactUpdateToCredentials(
+      credencialesDataRef.current,
+      updatedGd,
+      existingGd,
+      false,
+      false
+    );
+    if (affectedCreds.length > 0) {
+      credencialesDataRef.current = updatedCreds;
+      setCredencialesData(updatedCreds);
+      try {
+        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updatedCreds));
+      } catch (e) {
+        console.error('Error saving unified GD credenciales:', e);
+      }
+    }
 
     const gdAction: 'create' | 'update' = exists ? 'update' : 'create';
     try {
@@ -1262,6 +1355,24 @@ export default function App() {
       localStorage.setItem(STORAGE_GDS_KEY, JSON.stringify(updated));
     } catch (e) {
       console.error('Error saving gds to localStorage:', e);
+    }
+
+    // Sincronizar estatus de credenciales vinculadas con el estado del líder
+    const { updatedCreds, affectedCreds } = propagateContactUpdateToCredentials(
+      credencialesDataRef.current,
+      updatedGd,
+      gd,
+      false,
+      true
+    );
+    if (affectedCreds.length > 0) {
+      credencialesDataRef.current = updatedCreds;
+      setCredencialesData(updatedCreds);
+      try {
+        localStorage.setItem(STORAGE_CREDENCIALES_KEY, JSON.stringify(updatedCreds));
+      } catch (e) {
+        console.error('Error saving unified GD credenciales status:', e);
+      }
     }
 
     try {
@@ -1425,7 +1536,7 @@ export default function App() {
       if (!currentUser) throw new Error('No se pudo verificar la sesión de Google.');
 
       // Resolve the permanent canonical database sheet
-      const canonical = await getOrCreateCanonicalSpreadsheet(repsData, gdsData);
+      const canonical = await getOrCreateCanonicalSpreadsheet(repsData, gdsData, unifiedCredencialesData);
       setLinkedSheet(canonical);
       await handlePullSync(false, canonical);
       setSyncToast({
@@ -1465,7 +1576,7 @@ export default function App() {
 
     if (!linkedSheet) {
       // Auto-bind canonical sheet if user is logged in
-      getOrCreateCanonicalSpreadsheet(repsData, gdsData)
+      getOrCreateCanonicalSpreadsheet(repsData, gdsData, unifiedCredencialesData)
         .then((sheet) => {
           setLinkedSheet(sheet);
           return handlePullSync(true, sheet);
@@ -1849,7 +1960,7 @@ export default function App() {
   const handleExportExcel = async () => {
     try {
       if (activeTab === 'credenciales') {
-        await exportCredencialesToExcel(credencialesData, 'Credenciales_Droguerias.xlsx');
+        await exportCredencialesToExcel(unifiedCredencialesData, 'Credenciales_Droguerias.xlsx');
       } else if (activeTab === 'gds') {
         await exportGdsToExcel(filteredGds, 'Gerentes_Distrito_Calox.xlsx');
       } else {
@@ -2129,7 +2240,9 @@ export default function App() {
         {activeTab === 'credenciales' && (
           isAdmin ? (
             <CredencialesDrogueriasView
-              credenciales={credencialesData}
+              credenciales={unifiedCredencialesData}
+              reps={repsData}
+              gds={gdsData}
               isAdmin={isAdmin}
               onAddCredencial={handleOpenCreateCredencial}
               onEditCredencial={handleOpenEditCredencial}
@@ -2137,6 +2250,10 @@ export default function App() {
               onToggleStatus={handleToggleCredencialStatus}
               onBatchToggleStatus={handleBatchToggleCredencialStatus}
               onExportExcel={handleExportExcel}
+              onOpenDirectoryContact={(contact, isRep) => {
+                setSelectedContact(contact);
+                setIsRepModal(isRep);
+              }}
             />
           ) : (
             <div className="bg-white rounded-3xl border border-[#EAE5E1] p-8 sm:p-12 text-center max-w-lg mx-auto my-8 shadow-xs">
@@ -2170,7 +2287,7 @@ export default function App() {
             loginError={loginError}
             reps={repsData}
             gds={gdsData}
-            credenciales={credencialesData}
+            credenciales={unifiedCredencialesData}
             customDatabases={customDatabases}
             onAddCustomDatabase={handleAddCustomDatabase}
             onDeleteCustomDatabase={handleDeleteCustomDatabase}
@@ -2190,6 +2307,7 @@ export default function App() {
             syncStats={syncStats}
             syncError={syncError}
             onImportDataBundle={handleImportDataBundle}
+            isAdmin={isAdmin}
           />
         )}
 
@@ -2235,6 +2353,11 @@ export default function App() {
           onEditGd={isAdmin ? handleOpenEditGd : undefined}
           onDeleteRep={isAdmin ? handleDeleteRep : undefined}
           onDeleteGd={isAdmin ? handleDeleteGd : undefined}
+          isAdmin={isAdmin}
+          credenciales={unifiedCredencialesData}
+          onEditCredencial={isAdmin ? handleOpenEditCredencial : undefined}
+          onToggleCredencialStatus={isAdmin ? handleToggleCredencialStatus : undefined}
+          onAddCredencialForContact={isAdmin ? handleOpenCreateCredencialForContact : undefined}
         />
       )}
 
@@ -2355,10 +2478,15 @@ export default function App() {
       {isCredencialModalOpen && (
         <CredencialModal
           isOpen={isCredencialModalOpen}
-          onClose={() => setIsCredencialModalOpen(false)}
+          onClose={() => {
+            setIsCredencialModalOpen(false);
+            setPrefillCredContact(null);
+          }}
           onSave={handleSaveCredencial}
           credencialToEdit={credencialToEdit}
           reps={repsData}
+          gds={gdsData}
+          prefillContact={prefillCredContact}
         />
       )}
     </div>

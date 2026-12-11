@@ -1,13 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
-import { CredencialDrogueria, Representante } from '../types/contact';
+import {
+  CredencialDrogueria,
+  Representante,
+  GerenteDistrito,
+  isRepComercial,
+} from '../types/contact';
 import {
   X,
   Save,
   KeyRound,
   User,
   Lock,
-  Building2,
   MapPin,
   Briefcase,
   IdCard,
@@ -19,6 +23,11 @@ import {
   Check,
 } from 'lucide-react';
 import { DROGUERIAS_METADATA } from './CredencialesDrogueriasView';
+import {
+  cleanRegionName,
+  normalizeCredencialStatus,
+  normalizePersonName,
+} from '../utils/directoryCredentialsSync';
 
 interface CredencialModalProps {
   isOpen: boolean;
@@ -26,13 +35,18 @@ interface CredencialModalProps {
   onSave: (cred: CredencialDrogueria) => void;
   credencialToEdit: CredencialDrogueria | null;
   reps?: Representante[];
+  gds?: GerenteDistrito[];
+  prefillContact?: { contact: Representante | GerenteDistrito; isRep: boolean } | null;
 }
+
+const KNOWN_DROGUERIAS = ['BLV', 'INSUAMINCA', 'VITALCLINIC', 'ZAKIPHARMA', 'DROVENCENTRO'] as const;
 
 const DEFAULT_DROGUERIA_URLS: Record<string, string> = {
   BLV: 'https://blv-orders.greicodex.com/',
   INSUAMINCA: 'https://portalprv.insuaminca.org/login',
   VITALCLINIC: 'https://ct.vitalclinicdrogueria.com/',
-  ZAKIPHARMA: 'https://zakipharma.com/',
+  ZAKIPHARMA: 'https://drogueriazakipharma.net/portal/',
+  DROVENCENTRO: 'https://www.drovencentro.com/portal/',
 };
 
 export const CredencialModal: React.FC<CredencialModalProps> = ({
@@ -41,6 +55,8 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
   onSave,
   credencialToEdit,
   reps = [],
+  gds = [],
+  prefillContact = null,
 }) => {
   const isEditMode = Boolean(credencialToEdit);
 
@@ -50,21 +66,23 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
   const [representante, setRepresentante] = useState('');
   const [cedula, setCedula] = useState('');
   const [correo, setCorreo] = useState('');
-  const [cargo, setCargo] = useState('REPRESENTANTE COMERCIAL');
+  const [cargo, setCargo] = useState('REP. COMERCIAL');
   const [region, setRegion] = useState('');
   const [usuario, setUsuario] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [portalUrl, setPortalUrl] = useState(DEFAULT_DROGUERIA_URLS.BLV || '');
-  const [estatus, setEstatus] = useState<'Activo' | 'Desactivar'>('Activo');
+  const [estatus, setEstatus] = useState<'Activo' | 'Desactivado'>('Activo');
+  const [linkedContactId, setLinkedContactId] = useState<string | undefined>(undefined);
+  const [linkedContactType, setLinkedContactType] = useState<'rep' | 'gd' | 'external'>('external');
 
   const [error, setError] = useState<string | null>(null);
 
-  // Sync state when modal opens or credencialToEdit changes
+  // Sync state when modal opens or credencialToEdit / prefillContact changes
   useEffect(() => {
     if (credencialToEdit) {
       const drogUpper = (credencialToEdit.drogueria || 'BLV').trim().toUpperCase();
-      if (['BLV', 'INSUAMINCA', 'VITALCLINIC', 'ZAKIPHARMA'].includes(drogUpper)) {
+      if ((KNOWN_DROGUERIAS as readonly string[]).includes(drogUpper)) {
         setDrogueria(drogUpper);
         setCustomDrogueria('');
       } else {
@@ -74,56 +92,85 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
       setRepresentante(credencialToEdit.representante || '');
       setCedula(credencialToEdit.cedula || '');
       setCorreo(credencialToEdit.correo || '');
-      setCargo(credencialToEdit.cargo || 'REPRESENTANTE COMERCIAL');
+      setCargo(credencialToEdit.cargo || 'REP. COMERCIAL');
       setRegion(credencialToEdit.region || '');
       setUsuario(credencialToEdit.usuario || '');
       setPassword(credencialToEdit.password || '');
       setPortalUrl(credencialToEdit.portalUrl || DEFAULT_DROGUERIA_URLS[drogUpper] || '');
-      setEstatus(
-        (credencialToEdit.estatus || 'Activo').toUpperCase() === 'DESACTIVAR'
-          ? 'Desactivar'
-          : 'Activo'
-      );
+      setEstatus(normalizeCredencialStatus(credencialToEdit.estatus));
+      setLinkedContactId(credencialToEdit.contactId);
+      setLinkedContactType(credencialToEdit.contactType || 'external');
+    } else if (prefillContact) {
+      const { contact, isRep } = prefillContact;
+      setDrogueria('BLV');
+      setCustomDrogueria('');
+      setRepresentante(contact.nombre || '');
+      setCedula(contact.cedula || '');
+      setCorreo(contact.correo || '');
+      if (isRep) {
+        const repObj = contact as Representante;
+        setCargo(isRepComercial(repObj) ? 'REP. COMERCIAL' : 'REP. VISITA MEDICA');
+      } else {
+        const gdObj = contact as GerenteDistrito;
+        setCargo(gdObj.cargo || 'GERENTE DE DISTRITO');
+      }
+      setRegion(cleanRegionName(contact.region || ''));
+      setUsuario('');
+      setPassword('');
+      setPortalUrl(DEFAULT_DROGUERIA_URLS.BLV);
+      setEstatus((contact.status || 'ACTIVO').toUpperCase() === 'ACTIVO' ? 'Activo' : 'Desactivado');
+      setLinkedContactId(contact.id);
+      setLinkedContactType(isRep ? 'rep' : 'gd');
     } else {
       setDrogueria('BLV');
       setCustomDrogueria('');
       setRepresentante('');
       setCedula('');
       setCorreo('');
-      setCargo('REPRESENTANTE COMERCIAL');
+      setCargo('REP. COMERCIAL');
       setRegion('');
       setUsuario('');
       setPassword('');
       setPortalUrl(DEFAULT_DROGUERIA_URLS.BLV);
       setEstatus('Activo');
+      setLinkedContactId(undefined);
+      setLinkedContactType('external');
     }
     setShowPassword(false);
     setError(null);
-  }, [credencialToEdit, isOpen]);
+  }, [credencialToEdit, prefillContact, isOpen]);
 
   // Bloquear scroll del fondo (scroll lock) reutilizable mientras el modal esté abierto
   useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
-  // Auto-fill from existing representative when selected
-  const handleSelectExistingRep = (repName: string) => {
-    setRepresentante(repName);
-    const found = reps.find(
-      (r) => r.nombre.trim().toUpperCase() === repName.trim().toUpperCase()
-    );
-    if (found) {
-      if (found.cedula) setCedula(found.cedula);
-      if (found.correo) setCorreo(found.correo);
-      if (found.region) setRegion(found.region);
-      if (found.tipoRepresentante) {
-        setCargo(
-          found.tipoRepresentante === 'Comercial'
-            ? 'REPRESENTANTE COMERCIAL'
-            : 'REPRESENTANTE VISITA MEDICA'
-        );
-      }
+  // Auto-fill from existing directory member (Representante or Gerente/Coordinador)
+  const handleSelectExistingContact = (contactName: string) => {
+    setRepresentante(contactName);
+    const targetNorm = normalizePersonName(contactName);
+    const foundRep = reps.find((r) => normalizePersonName(r.nombre) === targetNorm);
+    if (foundRep) {
+      if (foundRep.cedula) setCedula(foundRep.cedula);
+      if (foundRep.correo) setCorreo(foundRep.correo);
+      if (foundRep.region) setRegion(cleanRegionName(foundRep.region));
+      setCargo(isRepComercial(foundRep) ? 'REP. COMERCIAL' : 'REP. VISITA MEDICA');
+      setLinkedContactId(foundRep.id);
+      setLinkedContactType('rep');
+      return;
     }
+    const foundGd = gds.find((g) => normalizePersonName(g.nombre) === targetNorm);
+    if (foundGd) {
+      if (foundGd.cedula) setCedula(foundGd.cedula);
+      if (foundGd.correo) setCorreo(foundGd.correo);
+      if (foundGd.region) setRegion(cleanRegionName(foundGd.region));
+      if (foundGd.cargo) setCargo(foundGd.cargo.toUpperCase());
+      setLinkedContactId(foundGd.id);
+      setLinkedContactType('gd');
+      return;
+    }
+    setLinkedContactId(undefined);
+    setLinkedContactType('external');
   };
 
   const handleDrogueriaChange = (drog: string) => {
@@ -147,7 +194,7 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
     }
 
     if (!representante.trim()) {
-      setError('Por favor ingresa el nombre del representante.');
+      setError('Por favor ingresa el nombre del representante o líder.');
       return;
     }
 
@@ -162,12 +209,14 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
       representante: representante.trim(),
       cedula: cedula.trim(),
       correo: correo.trim(),
-      cargo: cargo.trim() || 'REPRESENTANTE COMERCIAL',
-      region: region.trim(),
+      cargo: cargo.trim() || 'REP. COMERCIAL',
+      region: cleanRegionName(region),
       usuario: usuario.trim(),
       password: password.trim(),
       portalUrl: portalUrl.trim() || DEFAULT_DROGUERIA_URLS[finalDrogueria] || '',
       estatus,
+      contactId: linkedContactId,
+      contactType: linkedContactType,
     };
 
     onSave(payload);
@@ -193,12 +242,12 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black tracking-tight leading-snug">
-                {isEditMode ? 'Editar Representante / Credencial' : 'Agregar Representante y Credencial'}
+                {isEditMode ? 'Editar Credencial de Droguería' : 'Agregar Credencial de Droguería'}
               </h3>
               <p className="text-xs text-white/80">
                 {isEditMode
-                  ? 'Modifica los datos de acceso del representante a la droguería'
-                  : 'Registra un nuevo usuario con sus credenciales de droguería'}
+                  ? 'Modifica los datos de acceso vinculados con el directorio'
+                  : 'Registra un acceso de portal vinculado al directorio de representantes y líderes'}
               </p>
             </div>
           </div>
@@ -227,8 +276,8 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
               Droguería comercial <span className="text-rose-500">*</span>
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
-              {['BLV', 'INSUAMINCA', 'VITALCLINIC', 'ZAKIPHARMA'].map((drog) => {
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
+              {KNOWN_DROGUERIAS.map((drog) => {
                 const isSelected = drogueria === drog;
                 const meta = DROGUERIAS_METADATA[drog];
                 return (
@@ -246,6 +295,17 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => handleDrogueriaChange('OTHER')}
+                className={`py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer border text-center ${
+                  drogueria === 'OTHER'
+                    ? 'bg-slate-900 text-white border-slate-900 ring-2 ring-slate-400/40 shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                OTRA...
+              </button>
             </div>
             {drogueria === 'OTHER' && (
               <input
@@ -258,16 +318,22 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
             )}
           </div>
 
-          {/* Representante Name */}
+          {/* Representante / Líder Name */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between mb-1.5 gap-2">
               <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Nombre del Representante <span className="text-rose-500">*</span>
+                Nombre del Representante / Líder <span className="text-rose-500">*</span>
               </label>
-              {reps.length > 0 && (
-                <span className="text-[10px] text-slate-400 font-medium">
-                  Autocompleta seleccionando de la lista
+              {linkedContactId ? (
+                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  Vinculado al Directorio ({linkedContactType === 'rep' ? 'Rep' : 'Líder'})
                 </span>
+              ) : (
+                (reps.length > 0 || gds.length > 0) && (
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    Autocompleta seleccionando del directorio
+                  </span>
+                )
               )}
             </div>
 
@@ -275,17 +341,22 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
               <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <input
                 type="text"
-                list="reps-list-suggestions"
+                list="directory-contacts-suggestions"
                 value={representante}
-                onChange={(e) => handleSelectExistingRep(e.target.value)}
+                onChange={(e) => handleSelectExistingContact(e.target.value)}
                 placeholder="Ej. CARLOS RAMIREZ"
                 className="w-full pl-9 pr-3.5 py-2 text-xs bg-[#F8F4F2] border border-[#EAE5E1] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900 placeholder:text-slate-400 uppercase"
                 required
               />
-              <datalist id="reps-list-suggestions">
+              <datalist id="directory-contacts-suggestions">
                 {reps.map((r) => (
                   <option key={r.id} value={r.nombre}>
-                    {r.nombre} ({r.tipoRepresentante || r.region || r.unidadNegocio})
+                    {r.nombre} — Representante ({r.region || r.unidadNegocio})
+                  </option>
+                ))}
+                {gds.map((g) => (
+                  <option key={g.id} value={g.nombre}>
+                    {g.nombre} — {g.cargo} ({g.region})
                   </option>
                 ))}
               </datalist>
@@ -455,14 +526,14 @@ export const CredencialModal: React.FC<CredencialModalProps> = ({
                 <input
                   type="radio"
                   name="estatus-radio"
-                  value="Desactivar"
-                  checked={estatus === 'Desactivar'}
-                  onChange={() => setEstatus('Desactivar')}
+                  value="Desactivado"
+                  checked={estatus === 'Desactivado'}
+                  onChange={() => setEstatus('Desactivado')}
                   className="text-rose-600 focus:ring-rose-500"
                 />
                 <span className="inline-flex items-center gap-1 text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
                   <X className="w-3 h-3" />
-                  Desactivar
+                  Desactivado
                 </span>
               </label>
             </div>

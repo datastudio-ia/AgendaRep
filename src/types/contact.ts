@@ -71,7 +71,13 @@ export interface CredencialDrogueria {
   password?: string;
   portalUrl: string;
   estatus: string;
+  contactId?: string;
+  contactType?: 'rep' | 'gd' | 'external';
 }
+
+export const isCredencialActive = (cred: CredencialDrogueria): boolean => {
+  return (cred.estatus || 'ACTIVO').trim().toUpperCase() === 'ACTIVO';
+};
 
 export interface CustomDatabase {
   id: string;

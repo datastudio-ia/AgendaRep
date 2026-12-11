@@ -71,6 +71,7 @@ interface GoogleSheetsSyncProps {
     gds?: GerenteDistrito[];
     credenciales?: CredencialDrogueria[];
   }) => void;
+  isAdmin?: boolean;
 }
 
 export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
@@ -95,6 +96,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   syncStats,
   syncError,
   onImportDataBundle,
+  isAdmin = false,
 }) => {
   const [sheetTitle, setSheetTitle] = useState(CANONICAL_DATABASE_TITLE);
   const [isExporting, setIsExporting] = useState(false);
@@ -168,7 +170,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   const [previewTab, setPreviewTab] = useState<PreviewTab>('reps');
   const [tableSearch, setTableSearch] = useState('');
   const [previewPage, setPreviewPage] = useState(1);
-  const [previewLimit, setPreviewLimit] = useState(15);
+  const [previewLimit, setPreviewLimit] = useState(50);
 
   // New Custom Database creation state
   const [newMenuName, setNewMenuName] = useState('');
@@ -192,7 +194,8 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
         (r.cedula || '').toLowerCase().includes(q) ||
         (r.region || '').toLowerCase().includes(q) ||
         (r.gerenteDistrito || '').toLowerCase().includes(q) ||
-        (r.ciudad || '').toLowerCase().includes(q)
+        (r.ciudad || '').toLowerCase().includes(q) ||
+        (r.correo || '').toLowerCase().includes(q)
       );
     } else if (previewTab === 'gds') {
       if (!q) return gds;
@@ -200,21 +203,41 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
         (g.nombre || '').toLowerCase().includes(q) ||
         (g.cargo || '').toLowerCase().includes(q) ||
         (g.region || '').toLowerCase().includes(q) ||
-        (g.cedula || '').toLowerCase().includes(q)
+        (g.cedula || '').toLowerCase().includes(q) ||
+        (g.correo || '').toLowerCase().includes(q)
       );
     } else {
-      if (!q) return credenciales;
-      return credenciales.filter(c =>
-        (c.representante || '').toLowerCase().includes(q) ||
-        (c.drogueria || '').toLowerCase().includes(q) ||
-        (c.cedula || '').toLowerCase().includes(q) ||
-        (c.usuario || '').toLowerCase().includes(q)
-      );
+      const baseList = q
+        ? credenciales.filter(c =>
+            (c.representante || '').toLowerCase().includes(q) ||
+            (c.drogueria || '').toLowerCase().includes(q) ||
+            (c.cedula || '').toLowerCase().includes(q) ||
+            (c.correo || '').toLowerCase().includes(q) ||
+            (c.cargo || '').toLowerCase().includes(q) ||
+            (c.region || '').toLowerCase().includes(q) ||
+            (c.usuario || '').toLowerCase().includes(q)
+          )
+        : credenciales;
+
+      return [...baseList].sort((a, b) => {
+        const aAct = (a.estatus || 'ACTIVO').trim().toUpperCase() === 'ACTIVO' ? 0 : 1;
+        const bAct = (b.estatus || 'ACTIVO').trim().toUpperCase() === 'ACTIVO' ? 0 : 1;
+        if (aAct !== bAct) return aAct - bAct;
+        const nameCmp = (a.representante || '')
+          .trim()
+          .localeCompare((b.representante || '').trim(), 'es', { sensitivity: 'base' });
+        if (nameCmp !== 0) return nameCmp;
+        return (a.drogueria || '')
+          .trim()
+          .localeCompare((b.drogueria || '').trim(), 'es', { sensitivity: 'base' });
+      });
     }
   }, [previewTab, tableSearch, reps, gds, credenciales]);
 
-  const totalPreviewPages = Math.ceil(filteredPreviewData.length / previewLimit) || 1;
+  const effectiveLimit = previewLimit === -1 ? Math.max(1, filteredPreviewData.length) : previewLimit;
+  const totalPreviewPages = Math.ceil(filteredPreviewData.length / effectiveLimit) || 1;
   const paginatedPreviewRows = useMemo(() => {
+    if (previewLimit === -1) return filteredPreviewData;
     const start = (previewPage - 1) * previewLimit;
     return filteredPreviewData.slice(start, start + previewLimit);
   }, [filteredPreviewData, previewPage, previewLimit]);
@@ -229,7 +252,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
     setIsExporting(true);
     setExportError(null);
     try {
-      const result = await createAgendaSpreadsheet(sheetTitle, reps, gds);
+      const result = await createAgendaSpreadsheet(sheetTitle, reps, gds, credenciales);
       setExportResult(result);
       onUpdateLinkedSheet({
         spreadsheetId: result.spreadsheetId,
@@ -848,8 +871,13 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Droguería</th>
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Representante</th>
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Cédula</th>
+                    <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Cargo</th>
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Región</th>
+                    <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Correo</th>
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Usuario</th>
+                    {isAdmin && (
+                      <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Clave</th>
+                    )}
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700">Portal</th>
                     <th className="px-3.5 py-2.5 font-bold uppercase tracking-wider text-[11px] text-slate-700 text-center">Estatus</th>
                   </tr>
@@ -858,13 +886,13 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
               <tbody className="divide-y divide-[#EAE5E1]">
                 {paginatedPreviewRows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="text-center py-8 text-slate-400 font-medium">
+                    <td colSpan={11} className="text-center py-8 text-slate-400 font-medium">
                       No se encontraron registros coincidentes.
                     </td>
                   </tr>
                 ) : (
                   paginatedPreviewRows.map((item: any, idx: number) => {
-                    const rowNum = (previewPage - 1) * previewLimit + idx + 1;
+                    const rowNum = previewLimit === -1 ? idx + 1 : (previewPage - 1) * previewLimit + idx + 1;
                     const isActive = (item.status || item.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO';
 
                     return (
@@ -948,14 +976,25 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                               {item.representante}
                             </td>
                             <td className="px-3.5 py-2.5 font-mono text-slate-600 whitespace-nowrap">
-                              {item.cedula}
+                              {item.cedula || '—'}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-slate-600 whitespace-nowrap">
+                              {item.cargo || '—'}
                             </td>
                             <td className="px-3.5 py-2.5 text-slate-700 whitespace-nowrap">
-                              {item.region}
+                              {item.region || '—'}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-slate-600 whitespace-nowrap">
+                              {item.correo || '—'}
                             </td>
                             <td className="px-3.5 py-2.5 font-mono text-slate-700 whitespace-nowrap">
-                              {item.usuario}
+                              {item.usuario || '—'}
                             </td>
+                            {isAdmin && (
+                              <td className="px-3.5 py-2.5 font-mono text-slate-700 whitespace-nowrap">
+                                {item.password || '—'}
+                              </td>
+                            )}
                             <td className="px-3.5 py-2.5 text-slate-600 whitespace-nowrap">
                               {item.portalUrl ? (
                                 <a
@@ -971,9 +1010,9 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                             </td>
                             <td className="px-3.5 py-2.5 text-center whitespace-nowrap">
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                                isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                               }`}>
-                                {item.estatus || 'Activo'}
+                                {isActive ? 'Activo' : 'Desactivado'}
                               </span>
                             </td>
                           </>
@@ -998,10 +1037,10 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                 }}
                 className="px-2 py-1 bg-white border border-[#EAE5E1] rounded-lg font-bold text-slate-700"
               >
-                <option value={10}>10</option>
                 <option value={15}>15</option>
                 <option value={30}>30</option>
                 <option value={50}>50</option>
+                <option value={-1}>Todos ({filteredPreviewData.length})</option>
               </select>
               <span>(Total filtrados: {filteredPreviewData.length})</span>
             </div>
@@ -1516,7 +1555,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                       "          if (nh.indexOf('region') !== -1) return item.region || '';",
                       "          if (nh.indexOf('correo') !== -1) return item.correo || '';",
                       "          if (nh.indexOf('usuario') !== -1) return item.usuario || '';",
-                      "          if (nh.indexOf('clave') !== -1 || nh.indexOf('password') !== -1) return item.password || '';",
+                      "          if (nh.indexOf('clave') !== -1 || nh.indexOf('password') !== -1 || nh.indexOf('contrasena') !== -1) return item.password || '';",
                       "          if (nh.indexOf('portal') !== -1 || nh.indexOf('url') !== -1) return item.portalUrl || '';",
                       "          if (nh.indexOf('estatus') !== -1 || nh.indexOf('status') !== -1) return item.estatus || 'Activo';",
                       "          return '';",

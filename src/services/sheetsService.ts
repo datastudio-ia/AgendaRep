@@ -766,12 +766,13 @@ export async function fetchGenericSpreadsheet(
 }
 
 /**
- * Create a new agenda spreadsheet in Google Drive with initial Reps and GDs.
+ * Create a new agenda spreadsheet in Google Drive with initial Reps, GDs, and Credenciales Droguerías.
  */
 export async function createAgendaSpreadsheet(
   title: string,
   reps: Representante[],
-  gds: GerenteDistrito[]
+  gds: GerenteDistrito[],
+  credenciales: CredencialDrogueria[] = []
 ): Promise<ExportSheetsResult> {
   const token = await getAccessToken();
   if (!token) {
@@ -779,21 +780,8 @@ export async function createAgendaSpreadsheet(
   }
 
   const repRows = reps.map(r => repToRowByHeaders(r, CALOX_REP_HEADERS));
-
-  const gdRows = gds.map(g => [
-    g.codigoSector || '',
-    g.cedula || '',
-    g.nombre || '',
-    g.telefono || '',
-    g.correo || '',
-    g.ciudad || '',
-    g.estado || '',
-    g.region || '',
-    g.cargo || '',
-    g.supervisor || '',
-    g.fechaIngreso || '',
-    g.status || 'ACTIVO',
-  ]);
+  const gdRows = gds.map(g => gdToRowByHeaders(g, CALOX_GD_HEADERS));
+  const credRows = credenciales.map(c => credToRowByHeaders(c, CALOX_CREDENCIALES_HEADERS));
 
   const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
     method: 'POST',
@@ -822,6 +810,14 @@ export async function createAgendaSpreadsheet(
             },
           },
         },
+        {
+          properties: {
+            title: 'Credenciales Droguerías',
+            gridProperties: {
+              frozenRowCount: 1,
+            },
+          },
+        },
       ],
     }),
   });
@@ -838,8 +834,9 @@ export async function createAgendaSpreadsheet(
 
   const repEndCol = columnIndexToLetter(CALOX_REP_HEADERS.length);
   const gdEndCol = columnIndexToLetter(CALOX_GD_HEADERS.length);
+  const credEndCol = columnIndexToLetter(CALOX_CREDENCIALES_HEADERS.length);
 
-  // Batch update initial values
+  // Batch update initial values for all 3 unified tabs
   const updateRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
     {
@@ -858,6 +855,10 @@ export async function createAgendaSpreadsheet(
           {
             range: `Gerentes de Distrito!A1:${gdEndCol}${gdRows.length + 1}`,
             values: [CALOX_GD_HEADERS, ...gdRows],
+          },
+          {
+            range: `'Credenciales Droguerías'!A1:${credEndCol}${credRows.length + 1}`,
+            values: [CALOX_CREDENCIALES_HEADERS, ...credRows],
           },
         ],
       }),
@@ -1512,22 +1513,42 @@ export async function pullCredencialesFromSpreadsheet(
   const matchedMutIds = new Set<string>();
 
   const freshCreds: CredencialDrogueria[] = [];
+  const matchedLocalIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  const buildCredKey = (drog: string, ced: string, repName: string, user: string) => {
+    const d = (drog || '').trim().toUpperCase();
+    const c = (ced || '').replace(/\D/g, '');
+    const n = (repName || '').trim().toUpperCase();
+    const u = (user || '').trim().toUpperCase();
+    return `${d}|${c || n}|${u}`;
+  };
+
   rows.slice(1).forEach((row, rowIdx) => {
     const get = (idx: number) => (idx >= 0 && row[idx] !== undefined ? String(row[idx]).trim() : '');
-    const drogueria = get(idxDrog);
+    let drogueria = get(idxDrog).toUpperCase();
     const representante = get(idxRep);
     const usuario = get(idxUser);
+    const portalUrl = get(idxPortal);
     if (!drogueria && !representante && !usuario) return;
 
+    if (portalUrl.toLowerCase().includes('zakipharma') && drogueria !== 'ZAKIPHARMA') {
+      drogueria = 'ZAKIPHARMA';
+    }
+
+    const cedulaVal = get(idxCedula);
     const existing = localCreds.find(
       (c) =>
-        c.drogueria?.trim().toUpperCase() === drogueria.toUpperCase() &&
+        c.drogueria?.trim().toUpperCase() === drogueria &&
         ((usuario && c.usuario?.trim().toUpperCase() === usuario.toUpperCase()) ||
-          (representante && c.representante?.trim().toUpperCase() === representante.toUpperCase()))
+          (!usuario && representante && c.representante?.trim().toUpperCase() === representante.toUpperCase()))
     );
+    if (existing) {
+      matchedLocalIds.add(existing.id);
+    }
 
     const mut = credMutations.find((m) => {
-      const sameDrog = (m.cred.drogueria || '').trim().toUpperCase() === drogueria.toUpperCase();
+      const sameDrog = (m.cred.drogueria || '').trim().toUpperCase() === drogueria;
       const sameUser = usuario && (m.cred.usuario || '').trim().toUpperCase() === usuario.toUpperCase();
       const sameRep = representante && (m.cred.representante || '').trim().toUpperCase() === representante.toUpperCase();
       return (existing && m.cred.id === existing.id) || (sameDrog && (sameUser || sameRep));
@@ -1535,28 +1556,59 @@ export async function pullCredencialesFromSpreadsheet(
     if (mut) {
       matchedMutIds.add(mut.cred.id);
       if (mut.action === 'delete') return;
-      freshCreds.push(mut.cred);
+      const key = buildCredKey(mut.cred.drogueria, mut.cred.cedula, mut.cred.representante, mut.cred.usuario);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        freshCreds.push(mut.cred);
+      }
       return;
     }
 
-    freshCreds.push({
+    const mergedRecord: CredencialDrogueria = {
       id: existing?.id || `cred-${drogueria.replace(/\W+/g, '')}-${usuario || rowIdx}`.toLowerCase(),
       drogueria: drogueria || existing?.drogueria || '',
       representante: representante || existing?.representante || '',
-      cedula: get(idxCedula) || existing?.cedula || '',
+      cedula: cedulaVal || existing?.cedula || '',
       cargo: get(idxCargo) || existing?.cargo || '',
       region: get(idxRegion) || existing?.region || '',
       correo: get(idxCorreo) || existing?.correo || '',
       usuario: usuario || existing?.usuario || '',
       password: get(idxPass) || existing?.password || '',
-      portalUrl: get(idxPortal) || existing?.portalUrl || '',
+      portalUrl: portalUrl || existing?.portalUrl || '',
       estatus: get(idxStatus) || existing?.estatus || 'Activo',
-    });
+      contactId: existing?.contactId,
+      contactType: existing?.contactType,
+    };
+
+    const key = buildCredKey(mergedRecord.drogueria, mergedRecord.cedula, mergedRecord.representante, mergedRecord.usuario);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      freshCreds.push(mergedRecord);
+    }
+  });
+
+  // Preserve local/bundled credentials not yet present in the remote Google Sheet
+  // (unless explicitly deleted via local mutations) so an outdated sheet never hides records.
+  localCreds.forEach((localCred) => {
+    if (matchedLocalIds.has(localCred.id)) return;
+    const isDeleted = credMutations.some(
+      (m) => m.action === 'delete' && m.cred.id === localCred.id
+    );
+    if (isDeleted) return;
+    const key = buildCredKey(localCred.drogueria, localCred.cedula, localCred.representante, localCred.usuario);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      freshCreds.push(localCred);
+    }
   });
 
   credMutations.forEach((m) => {
     if (m.action === 'create' && !matchedMutIds.has(m.cred.id)) {
-      freshCreds.push(m.cred);
+      const key = buildCredKey(m.cred.drogueria, m.cred.cedula, m.cred.representante, m.cred.usuario);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        freshCreds.push(m.cred);
+      }
     }
   });
 
@@ -1828,7 +1880,8 @@ export async function syncRepToSpreadsheet(
  */
 export async function getOrCreateCanonicalSpreadsheet(
   reps: Representante[],
-  gds: GerenteDistrito[]
+  gds: GerenteDistrito[],
+  credenciales: CredencialDrogueria[] = []
 ): Promise<LinkedSpreadsheetInfo> {
   const token = await getAccessToken();
   if (!token) {
@@ -1890,7 +1943,7 @@ export async function getOrCreateCanonicalSpreadsheet(
   }
 
   // 3. Create the canonical spreadsheet database once
-  const created = await createAgendaSpreadsheet(CANONICAL_DATABASE_TITLE, reps, gds);
+  const created = await createAgendaSpreadsheet(CANONICAL_DATABASE_TITLE, reps, gds, credenciales);
   const newLinked: LinkedSpreadsheetInfo = {
     spreadsheetId: created.spreadsheetId,
     spreadsheetUrl: created.spreadsheetUrl,
@@ -2851,11 +2904,19 @@ export async function migrateAllDataToSpreadsheet(
       console.warn('Batch migrate_all not supported by script, syncing rows:', e);
     }
 
-    // Fallback: sync each representative to the origin sheet
+    // Fallback: sync each representative, leader, and credential to the origin sheet
     for (const rep of reps) {
       await syncRepToSpreadsheet(spreadsheetId, rep, targetRepTab, rep, true);
     }
+    for (const gd of gds) {
+      await syncGdToSpreadsheet(spreadsheetId, gd);
+    }
+    for (const cred of credenciales) {
+      await syncCredencialToSpreadsheet(spreadsheetId, cred);
+    }
     clearLocalMutationsForCategory('reps');
+    clearLocalMutationsForCategory('gds');
+    clearLocalMutationsForCategory('creds');
     return {
       migratedReps: reps.length,
       migratedGds: gds.length,
@@ -2863,7 +2924,7 @@ export async function migrateAllDataToSpreadsheet(
     };
   }
 
-  // 2. Google Sheets API v4 (with OAuth token)
+  // 2. Google Sheets API v4 (with OAuth token) — write ALL 3 unified tabs
   const token = await getAccessToken();
   if (!token || token === 'local-token' || !spreadsheetId || isScriptOnlyId) {
     throw new Error(
@@ -2878,9 +2939,49 @@ export async function migrateAllDataToSpreadsheet(
     details.sheets[0] ||
     'Representantes';
 
-  // Inspect existing headers on the origin sheet so we respect its exact column layout
-  const headerRange = `${encodeURIComponent(actualRepTab)}!A1:Z1`;
-  let targetHeaders = CALOX_REP_HEADERS;
+  // Helper to clear and write any tab cleanly via Google Sheets API v4
+  const overwriteTabValues = async (
+    sheetTab: string,
+    headers: string[],
+    rows: string[][]
+  ) => {
+    const endCol = columnIndexToLetter(headers.length);
+    const quotedTab = `'${sheetTab.replace(/'/g, "''")}'`;
+
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`${quotedTab}!A1:Z2000`)}:clear`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    const writeRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`${quotedTab}!A1:${endCol}${rows.length + 1}`)}?valueInputOption=USER_ENTERED`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: [headers, ...rows],
+        }),
+      }
+    );
+
+    if (!writeRes.ok) {
+      const errText = await writeRes.text();
+      throw new Error(`Error al escribir datos en la pestaña "${sheetTab}" (${writeRes.status}): ${errText}`);
+    }
+  };
+
+  // 2a. Representantes — inspect existing headers on the origin sheet so we respect its exact column layout
+  const headerRange = `${encodeURIComponent(`'${actualRepTab.replace(/'/g, "''")}'!A1:Z1`)}`;
+  let targetRepHeaders = CALOX_REP_HEADERS;
   try {
     const hRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${headerRange}`,
@@ -2892,46 +2993,35 @@ export async function migrateAllDataToSpreadsheet(
     if (hRes.ok) {
       const hData = await hRes.json();
       if (Array.isArray(hData.values?.[0]) && hData.values[0].length >= 5) {
-        targetHeaders = hData.values[0];
+        targetRepHeaders = hData.values[0];
       }
     }
   } catch {}
 
-  const repRows = reps.map((r) => repToRowByHeaders(r, targetHeaders));
-  const repEndCol = columnIndexToLetter(targetHeaders.length);
+  const repRows = reps.map((r) => repToRowByHeaders(r, targetRepHeaders));
+  await overwriteTabValues(actualRepTab, targetRepHeaders, repRows);
 
-  // Clear existing data in the tab first so no leftover rows remain
-  await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(actualRepTab)}!A1:Z1000:clear`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    }
+  // 2b. Gerentes de Distrito
+  const actualGdTab = await ensureSheetTabExists(
+    spreadsheetId,
+    'Gerentes de Distrito',
+    CALOX_GD_HEADERS
   );
+  const gdRows = gds.map((g) => gdToRowByHeaders(g, CALOX_GD_HEADERS));
+  await overwriteTabValues(actualGdTab, CALOX_GD_HEADERS, gdRows);
 
-  const writeRes = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(actualRepTab)}!A1:${repEndCol}${repRows.length + 1}?valueInputOption=USER_ENTERED`,
-    {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        values: [targetHeaders, ...repRows],
-      }),
-    }
+  // 2c. Credenciales Droguerías
+  const actualCredTab = await ensureSheetTabExists(
+    spreadsheetId,
+    'Credenciales Droguerías',
+    CALOX_CREDENCIALES_HEADERS
   );
-
-  if (!writeRes.ok) {
-    const errText = await writeRes.text();
-    throw new Error(`Error al escribir datos en la hoja de origen (${writeRes.status}): ${errText}`);
-  }
+  const credRows = credenciales.map((c) => credToRowByHeaders(c, CALOX_CREDENCIALES_HEADERS));
+  await overwriteTabValues(actualCredTab, CALOX_CREDENCIALES_HEADERS, credRows);
 
   clearLocalMutationsForCategory('reps');
+  clearLocalMutationsForCategory('gds');
+  clearLocalMutationsForCategory('creds');
   return {
     migratedReps: reps.length,
     migratedGds: gds.length,

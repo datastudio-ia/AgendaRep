@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { CredencialDrogueria, ViewMode } from '../types/contact';
+import {
+  CredencialDrogueria,
+  Representante,
+  GerenteDistrito,
+  ViewMode,
+  isCredencialActive,
+} from '../types/contact';
+import { findDirectoryContactForCred } from '../utils/directoryCredentialsSync';
 import {
   KeyRound,
   ExternalLink,
@@ -18,7 +25,6 @@ import {
   MapPin,
   Briefcase,
   X,
-  ShieldCheck,
   AlertCircle,
   Plus,
   Trash2,
@@ -27,19 +33,23 @@ import {
   UserCheck,
   ChevronDown,
   ChevronUp,
+  Link2,
 } from 'lucide-react';
 
 const INITIAL_VISIBLE_USERS = 6;
 
 interface CredencialesDrogueriasViewProps {
   credenciales: CredencialDrogueria[];
+  reps?: Representante[];
+  gds?: GerenteDistrito[];
   isAdmin?: boolean;
   onAddCredencial?: () => void;
   onEditCredencial?: (cred: CredencialDrogueria) => void;
   onDeleteCredencial?: (credId: string) => void;
   onToggleStatus?: (credId: string) => void;
-  onBatchToggleStatus?: (credIds: string[], newStatus: 'Activo' | 'Desactivar') => void;
+  onBatchToggleStatus?: (credIds: string[], newStatus: 'Activo' | 'Desactivado') => void;
   onExportExcel?: () => void;
+  onOpenDirectoryContact?: (contact: Representante | GerenteDistrito, isRep: boolean) => void;
 }
 
 export interface DrogueriaContacto {
@@ -155,6 +165,8 @@ export const DROGUERIAS_METADATA: Record<
 
 export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProps> = ({
   credenciales,
+  reps = [],
+  gds = [],
   isAdmin = false,
   onAddCredencial,
   onEditCredencial,
@@ -162,10 +174,12 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
   onToggleStatus,
   onBatchToggleStatus,
   onExportExcel,
+  onOpenDirectoryContact,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDrogueria, setSelectedDrogueria] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [selectedLinkFilter, setSelectedLinkFilter] = useState<'all' | 'linked' | 'external'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
 
   // Track copied state for user/passwords
@@ -176,8 +190,8 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   // Confirmation state for deleting a credencial
   const [credToDelete, setCredToDelete] = useState<CredencialDrogueria | null>(null);
-  // Expand / collapse remaining representatives
-  const [showAllUsers, setShowAllUsers] = useState(false);
+  // Expand / collapse remaining representatives (show all by default so every credential is visible)
+  const [showAllUsers, setShowAllUsers] = useState(true);
 
   // Bloquear scroll de la interfaz de fondo (scroll lock) mientras el modal de confirmación está abierto
   useEffect(() => {
@@ -219,10 +233,33 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
     const counts: Record<string, number> = {};
     credenciales.forEach((c) => {
       const drog = (c.drogueria || '').trim().toUpperCase();
-      counts[drog] = (counts[drog] || 0) + 1;
+      if (drog) {
+        counts[drog] = (counts[drog] || 0) + 1;
+      }
     });
     return counts;
   }, [credenciales]);
+
+  const drogueriaFilterKeys = useMemo(() => {
+    const known = Object.keys(DROGUERIAS_METADATA);
+    const extras = Object.keys(drogueriaCounts).filter((k) => !known.includes(k));
+    return [...known, ...extras];
+  }, [drogueriaCounts]);
+
+  // Map each credential ID to its live linked directory contact
+  const linkedContactMap = useMemo(() => {
+    const map = new Map<string, { type: 'rep' | 'gd'; contact: Representante | GerenteDistrito }>();
+    credenciales.forEach((c) => {
+      const match = findDirectoryContactForCred(c, reps, gds);
+      if (match) {
+        map.set(c.id, match);
+      }
+    });
+    return map;
+  }, [credenciales, reps, gds]);
+
+  const totalVinculadas = linkedContactMap.size;
+  const totalExternas = credenciales.length - totalVinculadas;
 
   // Filtered credenciales
   const filteredCredenciales = useMemo(() => {
@@ -236,9 +273,16 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
 
       // Status filter
       if (selectedStatus !== 'all') {
-        const estatus = (c.estatus || 'ACTIVO').trim().toUpperCase();
-        if (selectedStatus === 'activo' && estatus !== 'ACTIVO') return false;
-        if (selectedStatus === 'desactivar' && estatus === 'ACTIVO') return false;
+        const isAct = isCredencialActive(c);
+        if (selectedStatus === 'activo' && !isAct) return false;
+        if (selectedStatus === 'desactivado' && isAct) return false;
+      }
+
+      // Directory link filter
+      if (selectedLinkFilter !== 'all') {
+        const isLinked = linkedContactMap.has(c.id);
+        if (selectedLinkFilter === 'linked' && !isLinked) return false;
+        if (selectedLinkFilter === 'external' && isLinked) return false;
       }
 
       // Search term
@@ -254,16 +298,29 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
       }
 
       return true;
+    }).sort((a, b) => {
+      const aActive = isCredencialActive(a) ? 0 : 1;
+      const bActive = isCredencialActive(b) ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+
+      const nameCompare = (a.representante || '')
+        .trim()
+        .localeCompare((b.representante || '').trim(), 'es', { sensitivity: 'base' });
+      if (nameCompare !== 0) return nameCompare;
+
+      return (a.drogueria || '')
+        .trim()
+        .localeCompare((b.drogueria || '').trim(), 'es', { sensitivity: 'base' });
     });
-  }, [credenciales, selectedDrogueria, selectedStatus, searchTerm]);
+  }, [credenciales, selectedDrogueria, selectedStatus, selectedLinkFilter, linkedContactMap, searchTerm]);
 
   // Total counts
   const totalActivas = useMemo(() => {
-    return credenciales.filter((c) => (c.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO').length;
+    return credenciales.filter((c) => isCredencialActive(c)).length;
   }, [credenciales]);
 
   const totalInactivas = useMemo(() => {
-    return credenciales.filter((c) => (c.estatus || 'ACTIVO').toUpperCase() !== 'ACTIVO').length;
+    return credenciales.filter((c) => !isCredencialActive(c)).length;
   }, [credenciales]);
 
   const visibleCredenciales = useMemo(() => {
@@ -277,10 +334,15 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
     setSearchTerm('');
     setSelectedDrogueria('all');
     setSelectedStatus('all');
-    setShowAllUsers(false);
+    setSelectedLinkFilter('all');
+    setShowAllUsers(true);
   };
 
-  const hasActiveFilters = searchTerm !== '' || selectedDrogueria !== 'all' || selectedStatus !== 'all';
+  const hasActiveFilters =
+    searchTerm !== '' ||
+    selectedDrogueria !== 'all' ||
+    selectedStatus !== 'all' ||
+    selectedLinkFilter !== 'all';
 
   return (
     <div className="flex flex-col gap-3 sm:gap-6 w-full max-w-full overflow-x-hidden">
@@ -293,16 +355,13 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
               <KeyRound className="w-4 h-4 sm:w-6 sm:h-6" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base sm:text-xl font-black text-[#1A1A1E] tracking-tight truncate">
                   Credenciales de Droguerías
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-bold bg-blue-100 text-blue-800 shrink-0">
-                  {credenciales.length} accesos
-                </span>
               </div>
               <p className="text-xs text-slate-500 font-medium truncate mt-0.5">
-                Portales, usuarios, claves y enlaces directos de droguerías comerciales
+                Base unificada con el Directorio de Representantes y Líderes · Portales y accesos comerciales
               </p>
             </div>
           </div>
@@ -438,8 +497,14 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
             </button>
 
             {/* Botones por cada Droguería */}
-            {Object.keys(DROGUERIAS_METADATA).map((drogKey) => {
-              const meta = DROGUERIAS_METADATA[drogKey];
+            {drogueriaFilterKeys.map((drogKey) => {
+              const meta = DROGUERIAS_METADATA[drogKey] || {
+                name: drogKey,
+                displayTitle: drogKey,
+                badgeBg: 'bg-slate-100',
+                textColor: 'text-slate-800',
+                borderColor: 'border-slate-300',
+              };
               const isSelected = selectedDrogueria.toUpperCase() === drogKey.toUpperCase();
               const count = drogueriaCounts[drogKey] || 0;
               return (
@@ -476,7 +541,22 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
               >
                 <option value="all">Todos ({credenciales.length})</option>
                 <option value="activo">Activos ({totalActivas})</option>
-                <option value="desactivar">Desactivar ({totalInactivas})</option>
+                <option value="desactivado">Desactivados ({totalInactivas})</option>
+              </select>
+            </div>
+
+            {/* Filtro Vínculo Directorio */}
+            <div className="flex items-center gap-1.5 shrink-0 bg-[#F8F4F2] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl sm:rounded-full border border-[#EAE5E1]">
+              <Link2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-[11px] font-bold text-slate-500">Directorio:</span>
+              <select
+                value={selectedLinkFilter}
+                onChange={(e) => setSelectedLinkFilter(e.target.value as 'all' | 'linked' | 'external')}
+                className="text-xs bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer"
+              >
+                <option value="all">Todos ({credenciales.length})</option>
+                <option value="linked">Vinculados ({totalVinculadas})</option>
+                <option value="external">Externos / Retirados ({totalExternas})</option>
               </select>
             </div>
 
@@ -489,7 +569,7 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                 title="Exportar listado a Excel"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Excel</span>
+                <span>Exportar</span>
               </button>
             )}
           </div>
@@ -531,7 +611,8 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
               contactos: [],
             };
             const isPasswordVisible = showAllPasswords || Boolean(visiblePasswords[cred.id]);
-            const isActivo = (cred.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO';
+            const isActivo = isCredencialActive(cred);
+            const linkedMatch = linkedContactMap.get(cred.id);
 
             return (
               <div
@@ -556,7 +637,7 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                         title={`Clic para ${isActivo ? 'desactivar' : 'activar'} usuario`}
                       >
                         <span className={`w-1.5 h-1.5 rounded-full ${isActivo ? 'bg-emerald-600' : 'bg-rose-600'}`} />
-                        <span>{cred.estatus || 'Activo'}</span>
+                        <span>{isActivo ? 'Activo' : 'Desactivado'}</span>
                       </button>
                     </div>
 
@@ -576,9 +657,22 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                   </div>
 
                   {/* Nombre y Cargo */}
-                  <h4 className="text-base font-black text-slate-900 tracking-tight leading-snug">
-                    {cred.representante}
-                  </h4>
+                  <div className="flex items-start justify-between gap-2">
+                    <h4 className="text-base font-black text-slate-900 tracking-tight leading-snug">
+                      {cred.representante}
+                    </h4>
+                    {linkedMatch && onOpenDirectoryContact && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDirectoryContact(linkedMatch.contact, linkedMatch.type === 'rep')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer shrink-0"
+                        title="Abrir ficha completa en el Directorio"
+                      >
+                        <Link2 className="w-3 h-3" />
+                        <span>Ver ficha</span>
+                      </button>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 mt-1 text-xs text-slate-500 font-medium">
                     <Briefcase className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span className="truncate">{cred.cargo}</span>
@@ -586,9 +680,9 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
 
                   <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500 font-medium">
                     <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span className="truncate">{cred.region}</span>
+                    <span className="truncate">{cred.region || 'N/A'}</span>
                     <span className="text-slate-300">•</span>
-                    <span className="font-mono text-slate-600">C.I. {cred.cedula}</span>
+                    <span className="font-mono text-slate-600">C.I. {cred.cedula || 'N/A'}</span>
                   </div>
                 </div>
 
@@ -726,7 +820,8 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                     contactos: [],
                   };
                   const isPasswordVisible = showAllPasswords || Boolean(visiblePasswords[cred.id]);
-                  const isActivo = (cred.estatus || 'ACTIVO').toUpperCase() === 'ACTIVO';
+                  const isActivo = isCredencialActive(cred);
+                  const linkedMatch = linkedContactMap.get(cred.id);
 
                   return (
                     <tr key={cred.id} className="hover:bg-slate-50/80 transition-colors">
@@ -736,7 +831,19 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                         </span>
                       </td>
                       <td className="py-2.5 px-3.5 font-bold text-slate-900 whitespace-nowrap">
-                        {cred.representante}
+                        {linkedMatch && onOpenDirectoryContact ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDirectoryContact(linkedMatch.contact, linkedMatch.type === 'rep')}
+                            className="inline-flex items-center gap-1.5 text-left font-bold text-slate-900 hover:text-theme-primary transition-colors cursor-pointer group/name"
+                            title="Abrir ficha en el Directorio"
+                          >
+                            <span className="group-hover/name:underline">{cred.representante}</span>
+                            <Link2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                          </button>
+                        ) : (
+                          cred.representante
+                        )}
                       </td>
                       <td className="py-2.5 px-3.5 font-mono text-slate-600 whitespace-nowrap">
                         {cred.cedula}
@@ -814,7 +921,7 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                           title={`Clic para ${isActivo ? 'desactivar' : 'activar'} usuario`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full ${isActivo ? 'bg-emerald-600' : 'bg-rose-600'}`} />
-                          <span>{cred.estatus || 'Activo'}</span>
+                          <span>{isActivo ? 'Activo' : 'Desactivado'}</span>
                         </button>
                       </td>
                       {isAdmin && (

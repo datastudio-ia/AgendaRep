@@ -1,6 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
-import { Representante, GerenteDistrito, isRepComercial } from '../types/contact';
+import {
+  Representante,
+  GerenteDistrito,
+  CredencialDrogueria,
+  isRepComercial,
+  isCredencialActive,
+} from '../types/contact';
 import {
   X,
   Phone,
@@ -17,6 +23,13 @@ import {
   Tag,
   Pencil,
   Trash2,
+  KeyRound,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Plus,
+  User,
+  Lock,
 } from 'lucide-react';
 import {
   getWhatsAppUrl,
@@ -24,6 +37,8 @@ import {
   downloadVCard,
 } from '../utils/phoneUtils';
 import { getMappedUnit } from '../App';
+import { DROGUERIAS_METADATA } from './CredencialesDrogueriasView';
+import { getCredentialsForContact } from '../utils/directoryCredentialsSync';
 
 interface ContactModalProps {
   contact: Representante | GerenteDistrito | null;
@@ -34,6 +49,11 @@ interface ContactModalProps {
   onEditGd?: (gd: GerenteDistrito) => void;
   onDeleteRep?: (repId: string) => void;
   onDeleteGd?: (gdId: string) => void;
+  isAdmin?: boolean;
+  credenciales?: CredencialDrogueria[];
+  onEditCredencial?: (cred: CredencialDrogueria) => void;
+  onToggleCredencialStatus?: (credId: string) => void;
+  onAddCredencialForContact?: (contact: Representante | GerenteDistrito, isRep: boolean) => void;
 }
 
 export const ContactModal: React.FC<ContactModalProps> = ({
@@ -45,12 +65,23 @@ export const ContactModal: React.FC<ContactModalProps> = ({
   onEditGd,
   onDeleteRep,
   onDeleteGd,
+  isAdmin = false,
+  credenciales = [],
+  onEditCredencial,
+  onToggleCredencialStatus,
+  onAddCredencialForContact,
 }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
 
   // Bloquear scroll de la interfaz de fondo (scroll lock) mientras el modal está abierto
   useBodyScrollLock(Boolean(contact));
+
+  const contactCredentials = useMemo(() => {
+    if (!contact || !isAdmin) return [];
+    return getCredentialsForContact(contact, isRep, credenciales);
+  }, [contact, isRep, isAdmin, credenciales]);
 
   if (!contact) return null;
 
@@ -59,6 +90,10 @@ export const ContactModal: React.FC<ContactModalProps> = ({
     navigator.clipboard.writeText(text);
     setCopiedField(fieldName);
     setTimeout(() => setCopiedField(null), 2000);
+  };
+
+  const togglePasswordVisibility = (credId: string) => {
+    setVisiblePasswords((prev) => ({ ...prev, [credId]: !prev[credId] }));
   };
 
   const rep = isRep ? (contact as Representante) : null;
@@ -87,7 +122,9 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-[#EAE5E1] w-full max-w-full sm:max-w-md max-h-[90vh] overflow-x-hidden overflow-y-auto overscroll-contain animate-in zoom-in-95 duration-150 flex flex-col my-auto"
+        className={`bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-[#EAE5E1] w-full max-w-full ${
+          isAdmin ? 'sm:max-w-lg' : 'sm:max-w-md'
+        } max-h-[90vh] overflow-x-hidden overflow-y-auto overscroll-contain animate-in zoom-in-95 duration-150 flex flex-col my-auto`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header bar in Theme Gradient */}
@@ -429,6 +466,184 @@ export const ContactModal: React.FC<ContactModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* 7. Credenciales de Droguerías unificadas (Solo Administrador) */}
+          {isAdmin && (
+            <div className="pt-2 mt-1 border-t border-[#EAE5E1] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 truncate">
+                    Credenciales de Droguerías
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 shrink-0">
+                    {contactCredentials.length}
+                  </span>
+                </div>
+
+                {onAddCredencialForContact && (
+                  <button
+                    type="button"
+                    onClick={() => onAddCredencialForContact(contact, isRep)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                    title="Agregar acceso de droguería para este contacto"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Agregar</span>
+                  </button>
+                )}
+              </div>
+
+              {contactCredentials.length === 0 ? (
+                <div className="p-3 bg-[#FAF8F5] rounded-xl border border-dashed border-[#DDD6D0] text-center text-xs text-slate-500">
+                  Sin credenciales de droguerías registradas para este contacto.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {contactCredentials.map((cred) => {
+                    const meta = DROGUERIAS_METADATA[cred.drogueria.trim().toUpperCase()] || {
+                      badgeBg: 'bg-slate-100',
+                      textColor: 'text-slate-800',
+                      borderColor: 'border-slate-200',
+                    };
+                    const isActivo = isCredencialActive(cred);
+                    const isPassVisible = Boolean(visiblePasswords[cred.id]);
+
+                    return (
+                      <div
+                        key={cred.id}
+                        className="p-2.5 bg-[#FAF8F5] rounded-xl border border-[#EAE5E1] space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-black tracking-wide border ${meta.badgeBg} ${meta.textColor} ${meta.borderColor}`}
+                            >
+                              {cred.drogueria}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onToggleCredencialStatus && onToggleCredencialStatus(cred.id)}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase border cursor-pointer transition-colors ${
+                                isActivo
+                                  ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border-emerald-300'
+                                  : 'bg-rose-100 hover:bg-rose-200 text-rose-800 border-rose-300'
+                              }`}
+                              title={`Clic para ${isActivo ? 'desactivar' : 'activar'}`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isActivo ? 'bg-emerald-600' : 'bg-rose-600'
+                                }`}
+                              />
+                              <span>{isActivo ? 'Activo' : 'Desactivado'}</span>
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {cred.portalUrl && (
+                              <a
+                                href={cred.portalUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-600 hover:text-blue-800 hover:underline bg-white px-1.5 py-0.5 rounded-md border border-blue-200"
+                                title={`Abrir portal de ${cred.drogueria}`}
+                              >
+                                <ExternalLink className="w-2.5 h-2.5" />
+                                <span>Portal</span>
+                              </a>
+                            )}
+                            {onEditCredencial && (
+                              <button
+                                type="button"
+                                onClick={() => onEditCredencial(cred)}
+                                className="p-1 text-slate-500 hover:text-blue-700 hover:bg-white rounded-md border border-transparent hover:border-[#EAE5E1] transition-colors cursor-pointer"
+                                title="Editar credencial"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <div className="flex items-center justify-between gap-1 bg-white px-2 py-1 rounded-lg border border-[#EAE5E1] text-xs min-w-0">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <User className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span
+                                className="font-mono font-bold text-slate-800 truncate"
+                                title={cred.usuario}
+                              >
+                                {cred.usuario || 'N/A'}
+                              </span>
+                            </div>
+                            {cred.usuario && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(cred.usuario, `cred-u-${cred.id}`)}
+                                className="p-0.5 text-slate-400 hover:text-blue-600 cursor-pointer shrink-0"
+                                title="Copiar usuario"
+                              >
+                                {copiedField === `cred-u-${cred.id}` ? (
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 bg-white px-2 py-1 rounded-lg border border-[#EAE5E1] text-xs min-w-0">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span
+                                className="font-mono font-bold text-slate-800 truncate"
+                                title={isPassVisible ? cred.password : 'Clave oculta'}
+                              >
+                                {isPassVisible ? cred.password || 'N/A' : '••••••••'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {cred.password && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePasswordVisibility(cred.id)}
+                                  className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                  title={isPassVisible ? 'Ocultar clave' : 'Ver clave'}
+                                >
+                                  {isPassVisible ? (
+                                    <EyeOff className="w-3 h-3" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                              {cred.password && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(cred.password || '', `cred-p-${cred.id}`)}
+                                  className="p-0.5 text-slate-400 hover:text-blue-600 cursor-pointer"
+                                  title="Copiar clave"
+                                >
+                                  {copiedField === `cred-p-${cred.id}` ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer: Botón Cerrar Ficha */}
