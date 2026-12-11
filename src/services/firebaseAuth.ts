@@ -1,64 +1,15 @@
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import {
-  getAuth,
-  signInWithPopup,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signOut,
-  User,
-  Auth,
-} from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
-import firebaseAppletConfig from '../../firebase-applet-config.json';
+/**
+ * Autenticación OAuth de Google Identity Services (GIS) para sincronización directa con Google Sheets.
+ * Sin dependencias de Firebase.
+ */
 
-export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
-  firestoreDatabaseId:
-    import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId,
-};
-
-const OAUTH_CLIENT_ID =
-  import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
-  firebaseAppletConfig.oAuthClientId ||
+const DEFAULT_OAUTH_CLIENT_ID =
   '1010551092076-ac1matnhfq22tgpfmtk94bfutg7lv2ci.apps.googleusercontent.com';
 
-let cachedAppInstance: FirebaseApp | null = null;
-let cachedAuthInstance: Auth | null = null;
-let cachedFirestoreInstance: Firestore | null = null;
-
-export const getFirebaseApp = (): FirebaseApp => {
-  if (cachedAppInstance) return cachedAppInstance;
-  cachedAppInstance = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-  return cachedAppInstance;
-};
-
-export const getFirebaseAuth = (): Auth | null => {
-  if (cachedAuthInstance) return cachedAuthInstance;
-  if (!firebaseConfig.apiKey || firebaseConfig.apiKey.trim() === '') {
-    return null;
-  }
-  try {
-    const app = getFirebaseApp();
-    cachedAuthInstance = getAuth(app);
-    return cachedAuthInstance;
-  } catch (err) {
-    console.warn('Firebase Auth no configurado o clave inválida; ejecutando en modo local:', err);
-    return null;
-  }
-};
-
-export const getFirebaseFirestore = (): Firestore => {
-  if (cachedFirestoreInstance) return cachedFirestoreInstance;
-  const app = getFirebaseApp();
-  cachedFirestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  return cachedFirestoreInstance;
-};
+const rawEnvClientId = (import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID || '').trim();
+const OAUTH_CLIENT_ID = rawEnvClientId.endsWith('.apps.googleusercontent.com')
+  ? rawEnvClientId
+  : DEFAULT_OAUTH_CLIENT_ID;
 
 export interface AuthUser {
   uid: string;
@@ -72,11 +23,6 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ];
 
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
-
-let isSigningIn = false;
-// Cache the access token and user in memory only (do not store access tokens in localStorage).
 let cachedAccessToken: string | null = null;
 let currentAuthUser: AuthUser | null = null;
 
@@ -90,57 +36,31 @@ export const clearAuthSession = () => {
   currentAuthUser = null;
 };
 
-// Initialize auth state listener. Call this on app load.
 export const initAuth = (
   onAuthSuccess?: (user: AuthUser, token: string) => void,
   onAuthFailure?: () => void
 ) => {
   if (currentAuthUser && cachedAccessToken) {
     if (onAuthSuccess) onAuthSuccess(currentAuthUser, cachedAccessToken);
+  } else if (onAuthFailure) {
+    onAuthFailure();
   }
-
-  const authInstance = getFirebaseAuth();
-  if (!authInstance) {
-    if (!currentAuthUser && onAuthFailure) {
-      onAuthFailure();
-    }
-    return () => {};
-  }
-
-  try {
-    return onAuthStateChanged(authInstance, async (user: User | null) => {
-      if (user) {
-        const authUser: AuthUser = {
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          photoURL: user.photoURL,
-        };
-        currentAuthUser = authUser;
-        if (cachedAccessToken) {
-          if (onAuthSuccess) onAuthSuccess(authUser, cachedAccessToken);
-        } else if (!isSigningIn) {
-          if (onAuthSuccess) onAuthSuccess(authUser, '');
-        }
-      } else if (!isSigningIn) {
-        clearAuthSession();
-        if (onAuthFailure) onAuthFailure();
-      }
-    });
-  } catch (err) {
-    console.warn('Error suscribiendo estado de Firebase Auth:', err);
-    return () => {};
-  }
+  return () => {};
 };
 
-/**
- * Helper to request access token via Google Identity Services (GIS).
- * Runs directly in browser against accounts.google.com, bypassing iframe/network
- * blocks that occasionally affect Firebase Auth internal origin validators.
- */
-function requestGsiToken(clientId: string, scopes: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
+async function waitForGsi(timeoutMs: number = 4000): Promise<any> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
     const google = typeof window !== 'undefined' ? (window as any).google : null;
+    if (google?.accounts?.oauth2) return google;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return typeof window !== 'undefined' ? (window as any).google : null;
+}
+
+function requestGsiToken(clientId: string, scopes: string[]): Promise<string> {
+  return new Promise(async (resolve, reject) => {
+    const google = await waitForGsi();
     if (!google?.accounts?.oauth2) {
       return reject(
         new Error(
@@ -192,47 +112,14 @@ function requestGsiToken(clientId: string, scopes: string[]): Promise<string> {
   });
 }
 
-/**
- * Initiates Google Sign-In with Workspace scopes.
- * Tries Firebase Auth popup first. If a network/origin failure occurs (common in
- * iframes or ad-blocker environments), seamlessly falls back to Google Identity Services.
- */
 export const googleSignIn = async (): Promise<{ user: AuthUser; accessToken: string } | null> => {
   try {
-    isSigningIn = true;
-
-    // Strategy 1: Firebase Auth Popup (if configured)
-    const authInstance = getFirebaseAuth();
-    if (authInstance) {
-      try {
-        const result = await signInWithPopup(authInstance, provider);
-        const credential = GoogleAuthProvider.credentialFromResult(result);
-        if (credential?.accessToken) {
-          const authUser: AuthUser = {
-            uid: result.user.uid,
-            email: result.user.email,
-            displayName: result.user.displayName,
-            photoURL: result.user.photoURL,
-          };
-          saveAuthSession(authUser, credential.accessToken);
-          return { user: authUser, accessToken: credential.accessToken };
-        }
-      } catch (firebaseErr: any) {
-        console.warn(
-          'Firebase signInWithPopup failed or not available in iframe, continuing with Google Identity Services:',
-          firebaseErr
-        );
-      }
-    }
-
-    // Strategy 2: Google Identity Services (GIS) Token Client
     if (OAUTH_CLIENT_ID) {
       try {
         const token = await requestGsiToken(OAUTH_CLIENT_ID, SCOPES);
         if (token) {
           cachedAccessToken = token;
 
-          // Retrieve user profile from Google OIDC UserInfo
           let authUser: AuthUser = {
             uid: 'google-user',
             email: 'usuario@google.com',
@@ -260,7 +147,6 @@ export const googleSignIn = async (): Promise<{ user: AuthUser; accessToken: str
           return { user: authUser, accessToken: token };
         }
       } catch (gisErr: any) {
-        console.warn('Google Identity Services flow ended:', gisErr?.message || gisErr);
         const isUserCancel =
           gisErr?.message?.includes('cancelado') ||
           gisErr?.message?.includes('popup') ||
@@ -272,21 +158,14 @@ export const googleSignIn = async (): Promise<{ user: AuthUser; accessToken: str
       }
     }
 
-    // Fallback: Enable local authenticated session when third-party OAuth is blocked in iframe
     const localUser = loginAsLocalSession('admin.farma@calox.com', 'Administrador Calox');
     return { user: localUser, accessToken: 'local-token' };
   } catch (error: any) {
     console.info('Estado de autenticación:', error?.message || error);
     throw error;
-  } finally {
-    isSigningIn = false;
   }
 };
 
-/**
- * Creates or restores an authenticated local session, useful when third-party
- * cookies or popups are blocked by browser iframe settings.
- */
 export const loginAsLocalSession = (
   customEmail: string = 'admin.farma@calox.com',
   customName: string = 'Administrador Farma'
@@ -310,11 +189,5 @@ export const getAuthUser = (): AuthUser | null => {
 };
 
 export const logout = async (): Promise<void> => {
-  try {
-    const authInstance = getFirebaseAuth();
-    if (authInstance) {
-      await signOut(authInstance);
-    }
-  } catch {}
   clearAuthSession();
 };

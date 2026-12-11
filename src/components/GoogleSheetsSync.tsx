@@ -12,6 +12,8 @@ import {
   parseCsvText,
   getGoogleSheetsScriptUrl,
   setGoogleSheetsScriptUrl,
+  isValidAppsScriptUrl,
+  isValidSpreadsheetId,
 } from '../services/sheetsService';
 import { exportRepsToExcel, exportGdsToExcel, exportCredencialesToExcel } from '../utils/excelExport';
 import {
@@ -60,6 +62,8 @@ interface GoogleSheetsSyncProps {
   onUpdateLinkedSheet: (info: LinkedSpreadsheetInfo | null) => void;
   onPullSync: () => Promise<void>;
   isPullSyncing: boolean;
+  onMigrateAllToSheets?: () => Promise<void>;
+  isMigratingToSheets?: boolean;
   syncStats?: { added: number; updated: number; unchanged: number; totalRemote: number } | null;
   syncError?: string | null;
   onImportDataBundle?: (bundle: {
@@ -86,6 +90,8 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   onUpdateLinkedSheet,
   onPullSync,
   isPullSyncing,
+  onMigrateAllToSheets,
+  isMigratingToSheets = false,
   syncStats,
   syncError,
   onImportDataBundle,
@@ -121,6 +127,12 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   const handleSaveAppsScriptUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = appsScriptUrl.trim();
+    if (trimmed && !isValidAppsScriptUrl(trimmed)) {
+      setAppsScriptSavedMsg(
+        'La URL ingresada no es un endpoint válido de Google Apps Script. Debe comenzar con https://script.google.com/macros/s/.../exec'
+      );
+      return;
+    }
     setGoogleSheetsScriptUrl(trimmed);
     if (trimmed) {
       if (!linkedSheet) {
@@ -237,14 +249,36 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
 
   const handleLinkExisting = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!existingInput.trim()) return;
+    const trimmedInput = existingInput.trim();
+    if (!trimmedInput) return;
     setLinkError(null);
     setLinkSuccess(null);
     setIsLinking(true);
 
     try {
-      const sheetId = extractSpreadsheetId(existingInput);
-      if (!sheetId) throw new Error('Ingresa un enlace o ID de Google Sheets válido.');
+      // If user pasted a Google Apps Script Web App URL directly, connect it cleanly
+      if (isValidAppsScriptUrl(trimmedInput)) {
+        setGoogleSheetsScriptUrl(trimmedInput);
+        setAppsScriptUrl(trimmedInput);
+        const newInfo: LinkedSpreadsheetInfo = {
+          spreadsheetId: trimmedInput,
+          spreadsheetUrl: trimmedInput,
+          title: CANONICAL_DATABASE_TITLE,
+          sheetTabName: 'Representantes',
+          lastSyncedAt: new Date().toISOString(),
+        };
+        onUpdateLinkedSheet(newInfo);
+        setExistingInput('');
+        setLinkSuccess('Endpoint de Google Apps Script vinculado y sincronizado con éxito.');
+        return;
+      }
+
+      const sheetId = extractSpreadsheetId(trimmedInput);
+      if (!sheetId || !isValidSpreadsheetId(sheetId)) {
+        throw new Error(
+          'Ingresa un enlace completo de Google Sheets (https://docs.google.com/spreadsheets/d/...) o un ID de hoja válido.'
+        );
+      }
 
       const details = await getSpreadsheetDetails(sheetId);
       const url = `https://docs.google.com/spreadsheets/d/${sheetId}/edit`;
@@ -273,11 +307,13 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
   };
 
   const handleUnlink = () => {
-    if (window.confirm('¿Desvincular esta hoja de Google Sheets de la aplicación? Los datos locales se conservarán.')) {
-      onUpdateLinkedSheet(null);
-      setExportResult(null);
-      setLinkSuccess(null);
+    if (linkedSheet?.spreadsheetId && isValidAppsScriptUrl(linkedSheet.spreadsheetId)) {
+      setGoogleSheetsScriptUrl('');
+      setAppsScriptUrl('');
     }
+    onUpdateLinkedSheet(null);
+    setExportResult(null);
+    setLinkSuccess(null);
   };
 
   const handleCopyLink = () => {
@@ -613,7 +649,19 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {onMigrateAllToSheets && (
+                  <button
+                    onClick={onMigrateAllToSheets}
+                    disabled={isMigratingToSheets || isPullSyncing}
+                    className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-theme-primary hover:bg-theme-primary-hover rounded-full transition-all shadow-sm cursor-pointer disabled:opacity-60"
+                    title="Sobrescribir / migrar todos los representantes, líderes y credenciales al Google Sheets de origen"
+                  >
+                    <Upload className={`w-3.5 h-3.5 ${isMigratingToSheets ? 'animate-bounce' : ''}`} />
+                    <span>{isMigratingToSheets ? 'Migrando al Sheets...' : 'Migrar Datos al Sheets de Origen'}</span>
+                  </button>
+                )}
+
                 <button
                   onClick={onPullSync}
                   disabled={isPullSyncing}
@@ -1392,16 +1440,31 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                       "    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';",
                       '    var payload = JSON.parse(raw);',
                       "    var action = String(payload.action || 'update').toLowerCase();",
+                      "    var ss = payload.spreadsheetId ? SpreadsheetApp.openById(payload.spreadsheetId) : SpreadsheetApp.getActiveSpreadsheet();",
+                      "    if (action === 'migrate_all') {",
+                      "      var writeBatch = function(tabName, hdrs, rws, allowFirst) {",
+                      "        if (!Array.isArray(rws) || rws.length === 0) return;",
+                      "        var sh = _findSheet(ss, tabName, allowFirst);",
+                      "        if (!sh) sh = ss.insertSheet(tabName);",
+                      "        sh.clearContents();",
+                      "        var matrix = [hdrs].concat(rws);",
+                      "        sh.getRange(1, 1, matrix.length, hdrs.length).setValues(matrix);",
+                      "      };",
+                      "      writeBatch(payload.sheetName || 'Representantes', payload.repHeaders || ['Cédula','Representante Sales Farma','Ciudad','Estado','Región','Unidad de Negocio','Código Sector','Gerente Distrito / Coordinador','Fecha Ingreso','Teléfono','Correo Electrónico','Estado Actividad'], payload.repRows, true);",
+                      "      writeBatch('Gerentes de Distrito', payload.gdHeaders || ['Nombre','Cargo','Región','Cédula','Teléfono','Correo','Supervisor','Ciudad','Estado','Estatus'], payload.gdRows, false);",
+                      "      writeBatch('Credenciales Droguerías', payload.credHeaders || ['Droguería','Representante','Cédula','Cargo','Región','Correo','Usuario','Contraseña','Portal URL','Estatus'], payload.credRows, false);",
+                      "      SpreadsheetApp.flush();",
+                      "      return _jsonResponse({ status: 'success', ok: true, action: 'migrated_all' });",
+                      "    }",
                       "    var entityType = String(payload.entityType || 'rep').toLowerCase();",
                       "    var requestedSheet = payload.sheetName || (entityType === 'gd' ? 'Gerentes de Distrito' : entityType === 'credencial' ? 'Credenciales Droguerías' : 'Representantes');",
-                      '    var ss = payload.spreadsheetId ? SpreadsheetApp.openById(payload.spreadsheetId) : SpreadsheetApp.getActiveSpreadsheet();',
                       "    var sheet = _findSheet(ss, requestedSheet, entityType === 'rep');",
                       '    if (!sheet) {',
                       "      if (action === 'delete') return _jsonResponse({ status: 'success', ok: true, action: 'deleted', deleted: false, row: -1 });",
                       '      sheet = ss.insertSheet(requestedSheet);',
                       '    }',
                       '    var data = sheet.getDataRange().getDisplayValues();',
-                      "    var defaultHeaders = Array.isArray(payload.headers) && payload.headers.length > 0 ? payload.headers : ['Codigo','Cedula','Representante','Telefono','Correo','Ciudad','Estado','Region','Unidad de Negocio','Gerente de Distrito','Fecha de Ingreso','Estatus'];",
+                      "    var defaultHeaders = Array.isArray(payload.headers) && payload.headers.length > 0 ? payload.headers : ['Cédula','Representante Sales Farma','Ciudad','Estado','Región','Unidad de Negocio','Código Sector','Gerente Distrito / Coordinador','Fecha Ingreso','Teléfono','Correo Electrónico','Estado Actividad'];",
                       '    var headers = (data.length > 0 && data[0].some(function(c){ return String(c || "").trim() !== ""; })) ? data[0] : defaultHeaders;',
                       '    if (data.length === 0 || !data[0].some(function(c){ return String(c || "").trim() !== ""; })) {',
                       '      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);',

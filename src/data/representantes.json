@@ -126,8 +126,8 @@
     "codigoSector": "129067",
     "secuencia": "067",
     "gerenteDistrito": "RANDOLPH GRAMCKO",
-    "fechaIngresoRaw": "",
-    "fechaIngreso": "",
+    "fechaIngresoRaw": "22/06/2026",
+    "fechaIngreso": "22/06/2026",
     "telefono": "414-9177167",
     "correo": "andrea.ballesteros@lasante.com.ve",
     "tipoRepresentante": "Visita Médica"
@@ -147,7 +147,7 @@
     "gerenteDistrito": "TONNY ESPINOZA",
     "fechaIngresoRaw": "46076",
     "fechaIngreso": "23/02/2026",
-    "telefono": "",
+    "telefono": "414-2757119",
     "correo": "angela.castillo@lasante.com.ve",
     "tipoRepresentante": "Visita Médica"
   },
@@ -242,7 +242,7 @@
     "gerenteDistrito": "GD ORIENTE VACANTE",
     "fechaIngresoRaw": "46237",
     "fechaIngreso": "03/08/2026",
-    "telefono": "",
+    "telefono": "424-1427337",
     "correo": "carlos.castro@lasante.com.ve",
     "tipoRepresentante": "Visita Médica"
   },
@@ -321,6 +321,25 @@
     "telefono": "424-1597596",
     "correo": "dayana.montiel@lasante.com.ve",
     "tipoRepresentante": "Visita Médica"
+  },
+  {
+    "id": "REP-16022234",
+    "status": "ACTIVO",
+    "num": "15",
+    "cedula": "16022234",
+    "nombre": "EDGARDO MOYA",
+    "ciudad": "CARACAS",
+    "estado": "DISTRITO CAPITAL",
+    "region": "2 - CAPITAL ESTE",
+    "unidadNegocio": "COMERCIAL",
+    "codigoSector": "123063",
+    "secuencia": "063",
+    "gerenteDistrito": "KERVIN PALOMO",
+    "fechaIngresoRaw": "19/01/2026",
+    "fechaIngreso": "19/01/2026",
+    "telefono": "424-2529879",
+    "correo": "edgardo.moya@lasante.com.ve",
+    "tipoRepresentante": "Comercial"
   },
   {
     "id": "REP-15936262",
@@ -602,7 +621,7 @@
     "secuencia": "039",
     "gerenteDistrito": "GD ORIENTE VACANTE",
     "fechaIngresoRaw": "44375",
-    "fechaIngreso": "28/06/2021",
+    "fechaIngreso": "01/09/2026",
     "telefono": "424-1227115",
     "correo": "hernan.guevara@lasante.com.ve",
     "tipoRepresentante": "Visita Médica"
