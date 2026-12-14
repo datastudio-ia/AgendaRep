@@ -88,11 +88,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             </button>
 
             <div className="flex items-center gap-3.5 mb-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#085E45] border border-emerald-900/15 overflow-hidden shadow-md shrink-0 flex items-center justify-center">
+              <div className="w-12 h-12 shrink-0 flex items-center justify-center">
                 <img
-                  src="./assets/aistudio/image_757eea31.png"
+                  src="./assets/aistudio/image_9573947b.png"
                   alt="Zenda"
-                  className="w-full h-full object-cover scale-[2.04] translate-y-[14.8%]"
+                  className="w-full h-full object-contain drop-shadow-sm"
                 />
               </div>
               <div>

@@ -2340,11 +2340,11 @@ export default function App() {
       <footer className="w-full border-t border-[#EAE5E1] bg-white/80 backdrop-blur-xs mt-auto">
         <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-slate-500">
           <div className="flex items-center gap-2 font-semibold text-[#1A1A1E]">
-            <div className="w-5 h-5 rounded-md bg-[#085E45] overflow-hidden shrink-0 flex items-center justify-center">
+            <div className="w-5 h-5 shrink-0 flex items-center justify-center">
               <img
-                src="./assets/aistudio/image_757eea31.png"
+                src="./assets/aistudio/image_9573947b.png"
                 alt="Zenda"
-                className="w-full h-full object-cover scale-[2.04] translate-y-[14.8%]"
+                className="w-full h-full object-contain"
               />
             </div>
             <span>Zenda</span>

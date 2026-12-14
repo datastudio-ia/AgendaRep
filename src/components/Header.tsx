@@ -68,11 +68,11 @@ export const Header: React.FC<HeaderProps> = ({
             className="flex items-center gap-2 sm:gap-2.5 group cursor-pointer focus:outline-none min-w-0 shrink-0"
             aria-label="Zenda - Ir a inicio de representantes"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#085E45] overflow-hidden shadow-xs ring-1 ring-white/25 shrink-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
               <img
-                src="./assets/aistudio/image_757eea31.png"
+                src="./assets/aistudio/image_9573947b.png"
                 alt="Zenda"
-                className="w-full h-full object-cover scale-[2.04] translate-y-[14.8%]"
+                className="w-full h-full object-contain drop-shadow-xs"
               />
             </div>
             <span className="text-lg sm:text-2xl font-black tracking-tight text-white drop-shadow-xs truncate">
