@@ -62,14 +62,21 @@ export const Header: React.FC<HeaderProps> = ({
     >
       <div className="w-full max-w-full md:max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between gap-2 sm:gap-4 h-12 sm:h-16">
-          {/* Zone 1: Brand Wordmark */}
+          {/* Zone 1: Brand Logo & Wordmark */}
           <button
             onClick={() => onTabChange('reps')}
-            className="flex items-center gap-1.5 group cursor-pointer focus:outline-none min-w-0 shrink-0"
-            aria-label="Ir a inicio de representantes"
+            className="flex items-center gap-2 sm:gap-2.5 group cursor-pointer focus:outline-none min-w-0 shrink-0"
+            aria-label="Zenda - Ir a inicio de representantes"
           >
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#085E45] overflow-hidden shadow-xs ring-1 ring-white/25 shrink-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+              <img
+                src="./assets/aistudio/image_757eea31.png"
+                alt="Zenda"
+                className="w-full h-full object-cover scale-[2.04] translate-y-[14.8%]"
+              />
+            </div>
             <span className="text-lg sm:text-2xl font-black tracking-tight text-white drop-shadow-xs truncate">
-              AgendaRep
+              Zenda
             </span>
           </button>
 

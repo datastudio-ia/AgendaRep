@@ -166,7 +166,7 @@ export const sortRepsAlphabetically = (reps: Representante[]): Representante[] =
   );
 };
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const STORAGE_REPS_KEY = 'calox_reps_data_v2';
 const STORAGE_GDS_KEY = 'calox_gds_data_v2';
 const STORAGE_CREDENCIALES_KEY = 'calox_credenciales_droguerias_v1';
@@ -862,6 +862,7 @@ export default function App() {
       setSyncStats(result.stats);
       const updatedInfo: LinkedSpreadsheetInfo = {
         ...targetSheet,
+        title: CANONICAL_DATABASE_TITLE,
         lastSyncedAt: new Date().toISOString(),
       };
       setLinkedSheet(updatedInfo);
@@ -930,6 +931,15 @@ export default function App() {
       clearLocalMutationsForCategory('reps');
       clearLocalMutationsForCategory('gds');
       clearLocalMutationsForCategory('creds');
+      if (activeSheet && activeSheet.title !== CANONICAL_DATABASE_TITLE) {
+        const renamedSheet: LinkedSpreadsheetInfo = {
+          ...activeSheet,
+          title: CANONICAL_DATABASE_TITLE,
+          lastSyncedAt: new Date().toISOString(),
+        };
+        setLinkedSpreadsheetInfo(renamedSheet);
+        setLinkedSheet(renamedSheet);
+      }
       setSyncToast({
         type: 'success',
         message: `¡Migración completada al Sheets de origen! (${res.migratedReps} representantes, ${res.migratedGds} líderes y ${res.migratedCreds} credenciales).`,
@@ -1960,7 +1970,7 @@ export default function App() {
   const handleExportExcel = async () => {
     try {
       if (activeTab === 'credenciales') {
-        await exportCredencialesToExcel(unifiedCredencialesData, 'Credenciales_Droguerias.xlsx');
+        await exportCredencialesToExcel(unifiedCredencialesData, 'Credenciales de Droguerias.xlsx');
       } else if (activeTab === 'gds') {
         await exportGdsToExcel(filteredGds, 'Gerentes_Distrito_Calox.xlsx');
       } else {
@@ -2330,7 +2340,14 @@ export default function App() {
       <footer className="w-full border-t border-[#EAE5E1] bg-white/80 backdrop-blur-xs mt-auto">
         <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-slate-500">
           <div className="flex items-center gap-2 font-semibold text-[#1A1A1E]">
-            <span>Agenda Farma</span>
+            <div className="w-5 h-5 rounded-md bg-[#085E45] overflow-hidden shrink-0 flex items-center justify-center">
+              <img
+                src="./assets/aistudio/image_757eea31.png"
+                alt="Zenda"
+                className="w-full h-full object-cover scale-[2.04] translate-y-[14.8%]"
+              />
+            </div>
+            <span>Zenda</span>
             <span className="text-slate-300">·</span>
             <span className="font-mono text-[11px] font-bold text-theme-primary bg-theme-10 px-2 py-0.5 rounded-md">
               v{APP_VERSION}

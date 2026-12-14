@@ -310,14 +310,14 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
       const newInfo: LinkedSpreadsheetInfo = {
         spreadsheetId: sheetId,
         spreadsheetUrl: url,
-        title: details.title,
+        title: CANONICAL_DATABASE_TITLE,
         sheetTabName: tabName,
         lastSyncedAt: new Date().toISOString(),
       };
 
       onUpdateLinkedSheet(newInfo);
       setExistingInput('');
-      setLinkSuccess(`Hoja vinculada con éxito: "${details.title}"`);
+      setLinkSuccess(`Hoja vinculada con éxito: "${CANONICAL_DATABASE_TITLE}"`);
     } catch (err: any) {
       console.error(err);
       setLinkError(
@@ -667,7 +667,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
                     </span>
                   </div>
                   <h3 className="text-sm md:text-base font-black text-emerald-950 mt-0.5">
-                    {linkedSheet.title}
+                    {CANONICAL_DATABASE_TITLE}
                   </h3>
                 </div>
               </div>
@@ -762,7 +762,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({
             )}
             {previewTab === 'credenciales' && (
               <button
-                onClick={() => exportCredencialesToExcel(credenciales, 'Credenciales_Droguerias_Calox.xlsx')}
+                onClick={() => exportCredencialesToExcel(credenciales, 'Credenciales de Droguerias.xlsx')}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100/70 border border-emerald-200 rounded-full transition-all cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />

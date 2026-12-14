@@ -346,10 +346,10 @@ export async function exportGdsToExcel(
 
 export async function exportCredencialesToExcel(
   credenciales: import('../types/contact').CredencialDrogueria[],
-  filename: string = 'Credenciales_Droguerias.xlsx'
+  filename: string = 'Credenciales de Droguerias.xlsx'
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('Credenciales Droguerías');
+  const worksheet = workbook.addWorksheet('Credenciales de Droguerias');
 
   worksheet.columns = [
     { header: 'Droguería', key: 'drogueria', width: 18 },

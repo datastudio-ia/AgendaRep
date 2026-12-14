@@ -179,7 +179,6 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDrogueria, setSelectedDrogueria] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
-  const [selectedLinkFilter, setSelectedLinkFilter] = useState<'all' | 'linked' | 'external'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
 
   // Track copied state for user/passwords
@@ -258,9 +257,6 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
     return map;
   }, [credenciales, reps, gds]);
 
-  const totalVinculadas = linkedContactMap.size;
-  const totalExternas = credenciales.length - totalVinculadas;
-
   // Filtered credenciales
   const filteredCredenciales = useMemo(() => {
     return credenciales.filter((c) => {
@@ -276,13 +272,6 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
         const isAct = isCredencialActive(c);
         if (selectedStatus === 'activo' && !isAct) return false;
         if (selectedStatus === 'desactivado' && isAct) return false;
-      }
-
-      // Directory link filter
-      if (selectedLinkFilter !== 'all') {
-        const isLinked = linkedContactMap.has(c.id);
-        if (selectedLinkFilter === 'linked' && !isLinked) return false;
-        if (selectedLinkFilter === 'external' && isLinked) return false;
       }
 
       // Search term
@@ -312,7 +301,7 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
         .trim()
         .localeCompare((b.drogueria || '').trim(), 'es', { sensitivity: 'base' });
     });
-  }, [credenciales, selectedDrogueria, selectedStatus, selectedLinkFilter, linkedContactMap, searchTerm]);
+  }, [credenciales, selectedDrogueria, selectedStatus, searchTerm]);
 
   // Total counts
   const totalActivas = useMemo(() => {
@@ -334,15 +323,13 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
     setSearchTerm('');
     setSelectedDrogueria('all');
     setSelectedStatus('all');
-    setSelectedLinkFilter('all');
     setShowAllUsers(true);
   };
 
   const hasActiveFilters =
     searchTerm !== '' ||
     selectedDrogueria !== 'all' ||
-    selectedStatus !== 'all' ||
-    selectedLinkFilter !== 'all';
+    selectedStatus !== 'all';
 
   return (
     <div className="flex flex-col gap-3 sm:gap-6 w-full max-w-full overflow-x-hidden">
@@ -542,21 +529,6 @@ export const CredencialesDrogueriasView: React.FC<CredencialesDrogueriasViewProp
                 <option value="all">Todos ({credenciales.length})</option>
                 <option value="activo">Activos ({totalActivas})</option>
                 <option value="desactivado">Desactivados ({totalInactivas})</option>
-              </select>
-            </div>
-
-            {/* Filtro Vínculo Directorio */}
-            <div className="flex items-center gap-1.5 shrink-0 bg-[#F8F4F2] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl sm:rounded-full border border-[#EAE5E1]">
-              <Link2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="text-[11px] font-bold text-slate-500">Directorio:</span>
-              <select
-                value={selectedLinkFilter}
-                onChange={(e) => setSelectedLinkFilter(e.target.value as 'all' | 'linked' | 'external')}
-                className="text-xs bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer"
-              >
-                <option value="all">Todos ({credenciales.length})</option>
-                <option value="linked">Vinculados ({totalVinculadas})</option>
-                <option value="external">Externos / Retirados ({totalExternas})</option>
               </select>
             </div>
 

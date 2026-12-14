@@ -17,7 +17,7 @@ export interface LinkedSpreadsheetInfo {
   lastSyncedAt?: string;
 }
 
-export const CANONICAL_DATABASE_TITLE = 'Agenda de Representantes Calox - Base de Datos';
+export const CANONICAL_DATABASE_TITLE = 'Directorio de Representantes';
 export const CANONICAL_SHEET_KEY = 'calox_canonical_linked_sheet_v1';
 const LINKED_SHEET_KEY = 'calox_linked_sheet_v1';
 
@@ -313,11 +313,15 @@ export const clearLocalMutationsForCategory = (category: 'reps' | 'gds' | 'creds
 export const getLinkedSpreadsheetInfo = (): LinkedSpreadsheetInfo | null => {
   try {
     if (typeof localStorage !== 'undefined') {
+      const normalizeCachedTitle = (info: LinkedSpreadsheetInfo): LinkedSpreadsheetInfo => ({
+        ...info,
+        title: CANONICAL_DATABASE_TITLE,
+      });
       const canonicalRaw = localStorage.getItem(CANONICAL_SHEET_KEY);
       if (canonicalRaw) {
         const parsed = JSON.parse(canonicalRaw);
         if (parsed && isValidSpreadsheetId(parsed.spreadsheetId)) {
-          return parsed;
+          return normalizeCachedTitle(parsed);
         }
         localStorage.removeItem(CANONICAL_SHEET_KEY);
       }
@@ -325,7 +329,7 @@ export const getLinkedSpreadsheetInfo = (): LinkedSpreadsheetInfo | null => {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && isValidSpreadsheetId(parsed.spreadsheetId)) {
-          return parsed;
+          return normalizeCachedTitle(parsed);
         }
         localStorage.removeItem(LINKED_SHEET_KEY);
       }
@@ -359,7 +363,11 @@ export const getLinkedSpreadsheetInfo = (): LinkedSpreadsheetInfo | null => {
 export const setLinkedSpreadsheetInfo = (info: LinkedSpreadsheetInfo | null): void => {
   try {
     if (info) {
-      const serialized = JSON.stringify(info);
+      const normalizedInfo: LinkedSpreadsheetInfo = {
+        ...info,
+        title: CANONICAL_DATABASE_TITLE,
+      };
+      const serialized = JSON.stringify(normalizedInfo);
       localStorage.setItem(LINKED_SHEET_KEY, serialized);
       localStorage.setItem(CANONICAL_SHEET_KEY, serialized);
     } else {
@@ -672,7 +680,7 @@ export async function getSpreadsheetDetails(
         const data = await res.json();
         const sheets = (data.sheets || []).map((s: any) => s.properties?.title as string);
         return {
-          title: data.properties?.title || 'Hoja de Google Sheets',
+          title: data.properties?.title || CANONICAL_DATABASE_TITLE,
           sheets,
         };
       }
@@ -686,7 +694,7 @@ export async function getSpreadsheetDetails(
     const csvData = await fetchSpreadsheetPublicCsv(cleanId);
     if (csvData.headers.length > 0) {
       return {
-        title: 'Hoja de Google Sheets Vinculada',
+        title: CANONICAL_DATABASE_TITLE,
         sheets: ['Representantes', 'Gerentes de Distrito', 'Credenciales'],
       };
     }
@@ -700,7 +708,7 @@ export async function getSpreadsheetDetails(
   }
 
   return {
-    title: 'Hoja de Google Sheets Vinculada',
+    title: CANONICAL_DATABASE_TITLE,
     sheets: ['Representantes'],
   };
 }
@@ -791,7 +799,7 @@ export async function createAgendaSpreadsheet(
     },
     body: JSON.stringify({
       properties: {
-        title: title || `Agenda Farma - ${new Date().toLocaleDateString('es-ES')}`,
+        title: title || CANONICAL_DATABASE_TITLE,
       },
       sheets: [
         {
@@ -1895,7 +1903,7 @@ export async function getOrCreateCanonicalSpreadsheet(
       const details = await getSpreadsheetDetails(existing.spreadsheetId);
       const updatedInfo: LinkedSpreadsheetInfo = {
         ...existing,
-        title: details.title,
+        title: CANONICAL_DATABASE_TITLE,
         sheetTabName: existing.sheetTabName || details.sheets.find(s => s.toLowerCase().includes('representante')) || details.sheets[0] || 'Representantes',
       };
       setLinkedSpreadsheetInfo(updatedInfo);
@@ -1922,6 +1930,7 @@ export async function getOrCreateCanonicalSpreadsheet(
       const match = files.find(
         f =>
           f.name === CANONICAL_DATABASE_TITLE ||
+          f.name.toLowerCase().includes('directorio de representantes') ||
           f.name.toLowerCase().includes('agenda de representantes') ||
           f.name.toLowerCase().includes('directorio farma')
       );
@@ -1930,7 +1939,7 @@ export async function getOrCreateCanonicalSpreadsheet(
         const linked: LinkedSpreadsheetInfo = {
           spreadsheetId: match.id,
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${match.id}/edit`,
-          title: match.name,
+          title: CANONICAL_DATABASE_TITLE,
           sheetTabName: details.sheets.find(s => s.toLowerCase().includes('representante')) || details.sheets[0] || 'Representantes',
           lastSyncedAt: new Date().toISOString(),
         };
@@ -3018,6 +3027,32 @@ export async function migrateAllDataToSpreadsheet(
   );
   const credRows = credenciales.map((c) => credToRowByHeaders(c, CALOX_CREDENCIALES_HEADERS));
   await overwriteTabValues(actualCredTab, CALOX_CREDENCIALES_HEADERS, credRows);
+
+  // 2d. Ensure spreadsheet document title matches canonical name
+  try {
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requests: [
+            {
+              updateSpreadsheetProperties: {
+                properties: { title: CANONICAL_DATABASE_TITLE },
+                fields: 'title',
+              },
+            },
+          ],
+        }),
+      }
+    );
+  } catch (renameErr) {
+    console.warn('No se pudo actualizar el título del documento en Google Sheets:', renameErr);
+  }
 
   clearLocalMutationsForCategory('reps');
   clearLocalMutationsForCategory('gds');

@@ -12,16 +12,16 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
-        'icon.svg',
         'apple-touch-icon.png',
         'pwa-192x192.png',
         'pwa-512x512.png',
         'pwa-maskable-512x512.png',
+        'assets/aistudio/image_757eea31.png',
       ],
       manifest: {
         id: './',
-        name: 'AgendaRep - Directorio Farmacéutico',
-        short_name: 'AgendaRep',
+        name: 'Zenda - Directorio Farmacéutico',
+        short_name: 'Zenda',
         description:
           'Agenda interactiva y directorio de contactos de Representantes de Ventas y Gerentes de Distrito con búsqueda rápida, filtros y acceso sin conexión.',
         theme_color: '#0850FD',
