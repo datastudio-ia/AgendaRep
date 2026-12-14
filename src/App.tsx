@@ -2342,7 +2342,7 @@ export default function App() {
           <div className="flex items-center gap-2 font-semibold text-[#1A1A1E]">
             <div className="w-5 h-5 shrink-0 flex items-center justify-center">
               <img
-                src="./assets/aistudio/image_9573947b.png"
+                src="./zenda-icon.png"
                 alt="Zenda"
                 className="w-full h-full object-contain"
               />

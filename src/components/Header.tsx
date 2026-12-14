@@ -4,6 +4,7 @@ import { ActiveTab, CustomDatabase } from '../types/contact';
 import { ThemeId, APP_THEMES } from '../types/theme';
 import { LogOut, FileSpreadsheet, Users, UserCheck, Network, Compass, BarChart3, Palette, Settings, ShieldCheck, Lock, Eye, KeyRound, Database } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ZendaZMark } from './ZendaZMark';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -62,21 +63,15 @@ export const Header: React.FC<HeaderProps> = ({
     >
       <div className="w-full max-w-full md:max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between gap-2 sm:gap-4 h-12 sm:h-16">
-          {/* Zone 1: Brand Logo & Wordmark */}
+          {/* Zone 1: Unified Brand Wordmark (Logo Z sin recuadro + enda) */}
           <button
             onClick={() => onTabChange('reps')}
-            className="flex items-center gap-2 sm:gap-2.5 group cursor-pointer focus:outline-none min-w-0 shrink-0"
+            className="flex items-center group cursor-pointer focus:outline-none min-w-0 shrink-0"
             aria-label="Zenda - Ir a inicio de representantes"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
-              <img
-                src="./assets/aistudio/image_9573947b.png"
-                alt="Zenda"
-                className="w-full h-full object-contain drop-shadow-xs"
-              />
-            </div>
-            <span className="text-lg sm:text-2xl font-black tracking-tight text-white drop-shadow-xs truncate">
-              Zenda
+            <ZendaZMark className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 -mr-0.5 sm:-mr-1 transition-transform duration-200 group-hover:scale-105 drop-shadow-xs" />
+            <span className="text-[1.25rem] sm:text-[1.65rem] font-black tracking-tight text-white leading-none drop-shadow-xs truncate translate-y-[1px]">
+              enda
             </span>
           </button>
 
